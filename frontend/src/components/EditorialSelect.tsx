@@ -4,6 +4,7 @@ import { Calendar, Check, ChevronDown } from 'lucide-react';
 export interface EditorialSelectOption {
   value: string;
   label: string;
+  compactLabel?: string;
   badge?: string;
 }
 
@@ -48,6 +49,8 @@ export const EditorialSelect: React.FC<EditorialSelectProps> = ({
         ? `${selectedOption.label} (${selectedOption.badge})`
         : selectedOption.label
       : placeholder);
+  const mobileDisplayLabel =
+    overrideDisplayLabel ?? selectedOption?.compactLabel ?? displayLabel;
 
   useEffect(() => {
     if (!open) return;
@@ -107,7 +110,10 @@ export const EditorialSelect: React.FC<EditorialSelectProps> = ({
       >
         <span className="flex items-center gap-2 min-w-0 flex-1">
           <Calendar className="w-3.5 h-3.5 text-ink-muted shrink-0" />
-          <span className="truncate whitespace-nowrap text-left">
+          <span className="truncate whitespace-nowrap text-left sm:hidden">
+            {mobileDisplayLabel}
+          </span>
+          <span className="truncate whitespace-nowrap text-left hidden sm:inline">
             {displayLabel}
           </span>
         </span>

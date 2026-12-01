@@ -15,6 +15,7 @@ export interface WeekOption {
   id: string;
   label: string;
   shortLabel: string;
+  compactLabel: string;
   count: number;
 }
 
@@ -117,6 +118,8 @@ export const FilterBar: React.FC<FilterBarProps> = ({
       return {
         value: week.id,
         label: week.shortLabel,
+        compactLabel: isPartialBoundary
+          ? `${week.compactLabel} (…)`: week.compactLabel,
         badge: idx === 0 ? `ล่าสุด · ${countLabel}` : countLabel,
       };
     }

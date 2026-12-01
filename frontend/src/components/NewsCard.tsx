@@ -199,7 +199,7 @@ export const NewsCard: React.FC<NewsCardProps> = ({
           >
             <div>
               <div className="flex items-start justify-between gap-2 mb-3">
-                <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-[11px] tracking-wide">
+                <div className="flex flex-wrap items-center gap-x-1.5 gap-y-1 text-[11px] tracking-wide">
                   {isLatestBatch && (
                     <span className="px-1.5 py-0.5 rounded text-[10px] font-bold tracking-wider bg-editorial-soft text-editorial">
                       ใหม่
@@ -209,14 +209,9 @@ export const NewsCard: React.FC<NewsCardProps> = ({
                     {categoryLabel}
                   </span>
                   {companyLabel && (
-                    <>
-                      <span aria-hidden="true" className="text-rule-strong">
-                        ·
-                      </span>
-                      <span className="font-semibold text-ink-secondary">
-                        {companyLabel}
-                      </span>
-                    </>
+                    <span className="px-1.5 py-0.5 rounded bg-subtle/85 text-ink-secondary font-semibold leading-tight">
+                      {companyLabel}
+                    </span>
                   )}
                 </div>
 
@@ -390,7 +385,7 @@ export const NewsCard: React.FC<NewsCardProps> = ({
         <div className="p-5 pb-4">
           {/* Top Meta Line */}
           <div className="flex items-start justify-between gap-2 mb-2.5">
-            <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-[11px] tracking-wide min-w-0">
+            <div className="flex flex-wrap items-center gap-x-1.5 gap-y-1 text-[11px] tracking-wide min-w-0">
               {isLatestBatch && (
                 <span
                   className={`px-1.5 py-0.5 rounded text-[10px] font-bold tracking-wider ${
@@ -414,14 +409,15 @@ export const NewsCard: React.FC<NewsCardProps> = ({
               )}
 
               {companyLabel && (
-                <>
-                  <span aria-hidden="true" className="text-rule-strong">
-                    ·
-                  </span>
-                  <span className="font-semibold text-ink-secondary break-words">
-                    {companyLabel}
-                  </span>
-                </>
+                <span
+                  className={`px-1.5 py-0.5 rounded font-semibold leading-tight break-words ${
+                    isRumor
+                      ? 'bg-rumor-soft/75 text-ink-secondary'
+                      : 'bg-subtle/85 text-ink-secondary'
+                  }`}
+                >
+                  {companyLabel}
+                </span>
               )}
             </div>
 

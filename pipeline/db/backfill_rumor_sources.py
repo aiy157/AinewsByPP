@@ -112,15 +112,19 @@ def fetch_hn_item_external_url(
     user_agent: str,
     timeout_seconds: float = 10.0,
 ) -> Optional[str]:
-    """Queries HN Official Algolia Items API through SSRF-guarded http_safety.safe_stream_get."""
+    """
+    Queries HN Official Algolia lightweight story endpoint (`tags=story,story_<id>`)
+    via SSRF-guarded http_safety.safe_stream_get (~1 KB response, skips huge comment trees).
+    """
     if not item_id.isdigit():
         return None
-    endpoint = f"https://hn.algolia.com/api/v1/items/{item_id}"
+    endpoint = "https://hn.algolia.com/api/v1/search"
     fetched = safe_stream_get(
         endpoint,
         headers={"User-Agent": user_agent, "Accept": "application/json"},
+        params={"tags": f"story,story_{item_id}", "hitsPerPage": 1},
         timeout_seconds=timeout_seconds,
-        max_bytes=1_000_000,
+        max_bytes=200_000,
         max_redirects=2,
         allowed_content_types=("application/json",),
     )
@@ -131,7 +135,10 @@ def fetch_hn_item_external_url(
         data = json.loads(payload_bytes.decode("utf-8"))
     except Exception:
         return None
-    ext_url = str(data.get("url") or "").strip()
+    hits = data.get("hits") or []
+    if not hits or not isinstance(hits[0], dict):
+        return None
+    ext_url = str(hits[0].get("url") or "").strip()
     if not ext_url or not validate_public_http_url(ext_url, resolve_dns=False):
         return None
     if is_community_host(ext_url):

@@ -172,7 +172,7 @@ export function formatWeekLabelCE(weekId?: string): string {
 }
 
 /**
- * Compact single-line week label for dropdown triggers (e.g. "W48 · 23–29 พ.ย. 2026")
+ * Compact single-line week label for desktop dropdown triggers (e.g. "สัปดาห์ 48 · 23–29 พ.ย. 2026")
  */
 export function formatShortWeekLabelCE(weekId?: string): string {
   if (!weekId) return '—';
@@ -180,6 +180,19 @@ export function formatShortWeekLabelCE(weekId?: string): string {
   const match = /^สัปดาห์ที่ (\d+) \((.+)\)$/.exec(full);
   if (!match) return full;
   return `สัปดาห์ ${match[1]} · ${match[2]}`;
+}
+
+/**
+ * Ultra-compact week label for narrow mobile (<640px) triggers (e.g. "W49 · 30 พ.ย.–6 ธ.ค.")
+ * Keeps week number + full date range completely readable on 360px screens.
+ */
+export function formatCompactWeekLabelCE(weekId?: string): string {
+  if (!weekId) return '—';
+  const full = formatWeekLabelCE(weekId);
+  const match = /^สัปดาห์ที่ (\d+) \((.+)\)$/.exec(full);
+  if (!match) return full;
+  const rangeNoYear = match[2].replace(/\s+\d{4}/g, '').trim();
+  return `W${match[1]} · ${rangeNoYear}`;
 }
 
 // ============================================================================

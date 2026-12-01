@@ -29,6 +29,7 @@ import {
 import {
   buildArticleHref,
   buildUrlFromState,
+  formatCompactWeekLabelCE,
   formatShortWeekLabelCE,
   formatThaiDateCE,
   formatWeekLabelCE,
@@ -315,6 +316,7 @@ export const App: React.FC = () => {
         id,
         label: formatWeekLabelCE(id),
         shortLabel: formatShortWeekLabelCE(id),
+        compactLabel: formatCompactWeekLabelCE(id),
         count,
       }));
   }, [allNews]);

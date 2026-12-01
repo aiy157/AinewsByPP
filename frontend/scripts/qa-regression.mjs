@@ -45,6 +45,9 @@ assert.equal(utils.formatThaiDateCE('2026-11-26'), '26 พ.ย. 2026');
 assert.ok(!utils.formatThaiDateCE('2026-11-27').includes('2569'));
 assert.equal(utils.formatWeekLabelCE('2026-W48'), 'สัปดาห์ที่ 48 (23–29 พ.ย. 2026)');
 assert.equal(utils.formatShortWeekLabelCE('2026-W48'), 'สัปดาห์ 48 · 23–29 พ.ย. 2026');
+// QA-R4-MIN-03: Ultra-compact mobile week label keeps full date range on 360px
+assert.equal(utils.formatCompactWeekLabelCE('2026-W49'), 'W49 · 30 พ.ย.–6 ธ.ค.');
+assert.equal(utils.formatCompactWeekLabelCE('2026-W48'), 'W48 · 23–29 พ.ย.');
 
 // 2. QA-CRIT-01: Exact ISO week & midweek/weekend cycle from Asia/Bangkok publication date
 assert.deepEqual(utils.getIsoWeekAndCycleFromDayKey('2026-11-30'), { weekId: '2026-W49', cycle: 'midweek' });
@@ -184,6 +187,9 @@ assert.ok(filterSrc.includes('border-dashed border-rule-strong'), 'Disabled comp
 // QA-R3-MIN-02 (1): Partial boundary week/day must show loading label during archive hydration
 assert.ok(filterSrc.includes('isPartialBoundary') && filterSrc.includes('กำลังโหลด...'), 'FilterBar must hide partial boundary count while archiveHydrating');
 assert.ok(selectSrc.includes('aria-haspopup="listbox"'), 'EditorialSelect must be accessible listbox');
+// QA-R4-MIN-03: Mobile trigger renders compactLabel without cutting off date range on 360px
+assert.ok(selectSrc.includes('mobileDisplayLabel') && selectSrc.includes('sm:hidden'), 'EditorialSelect must support compactLabel on narrow mobile');
+assert.ok(filterSrc.includes('week.compactLabel'), 'FilterBar must pass compactLabel for week dropdown');
 
 assert.ok(headerSrc.includes('ฉบับย้อนหลัง'), 'Header must distinguish archived editions from live edition');
 // QA-R3-MIN-01: Narrow 360px mobile header must never clip AINEWS logo
@@ -199,10 +205,12 @@ assert.ok(cardSrc.includes('>ทางการ<'), 'Mobile shield badge must sh
 // QA-R3-MIN-02 (2b): Hero Card displays complete curated TL;DR without line-clamp-3 chopping
 assert.ok(cardSrc.includes('teaserText.length <= 420'), 'Hero Card should display complete TL;DR standfirst');
 assert.ok(!cardSrc.includes("normal: 'line-clamp-3'"), 'Hero Card should not line-clamp-3 chop standfirst');
+// QA-R4-MIN-02: Company label uses subtle pill tag instead of floating dot separator on 360px wrap
+assert.ok(cardSrc.includes('bg-subtle/85 text-ink-secondary'), 'NewsCard should render company label as pill tag without floating middle dot');
 
 assert.ok(modalSrc.includes('getItemPublishedWeekId(item)'), 'ReaderModal must display ICT publication week');
 assert.ok(modalSrc.includes('flex-wrap items-center justify-between'), 'ReaderModal toolbar must wrap safely');
 // QA-R3-MIN-02 (2a): Rumor Radar modal distinguishes original article vs community discussion thread
 assert.ok(modalSrc.includes('บทความต้นทาง') && modalSrc.includes('กระทู้คอมมูนิตี้'), 'ReaderModal must distinguish original article from community thread for rumors');
 
-console.log('ALL FRONTEND QA REGRESSION TESTS PASSED (6/6 suites, Qa_test01 15/15 + Qa_test03_final Round 3 invariants)!');
+console.log('ALL FRONTEND QA REGRESSION TESTS PASSED (6/6 suites, Qa_test01 15/15 + Qa_test03 + Qa_test04 invariants)!');
