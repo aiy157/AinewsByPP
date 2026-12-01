@@ -140,7 +140,7 @@ export const FilterBar: React.FC<FilterBarProps> = ({
       <div className="flex flex-col lg:flex-row lg:items-center gap-2 sm:gap-2.5 flex-wrap">
         {/* Compact Mobile Row 1A: Mode + Period + Mobile Filter Drawer Toggle */}
         {!showOnlyBookmarked && (
-          <div className="flex flex-wrap sm:flex-nowrap items-center gap-2 w-full lg:w-auto">
+          <div className="flex flex-wrap sm:flex-nowrap items-center gap-1.5 sm:gap-2 w-full lg:w-auto">
             {/* Primary 2-System Mode Switcher: Daily vs Weekly */}
             <div
               className={`inline-flex min-h-[44px] sm:min-h-0 sm:h-9 p-0 sm:p-0.5 rounded-md bg-subtle border border-rule shrink-0 overflow-hidden transition-opacity ${
@@ -157,7 +157,7 @@ export const FilterBar: React.FC<FilterBarProps> = ({
                     type="button"
                     aria-pressed={active}
                     onClick={() => onSelectViewMode(mode.id)}
-                    className={`h-11 sm:h-full px-3 text-xs sm:rounded transition-colors whitespace-nowrap ${
+                    className={`h-11 sm:h-full px-2.5 sm:px-3 text-xs sm:rounded transition-colors whitespace-nowrap ${
                       active
                         ? 'bg-ink-primary text-canvas font-semibold shadow-sm'
                         : 'text-ink-secondary hover:text-ink-primary font-medium'

@@ -100,7 +100,7 @@ export const EditorialSelect: React.FC<EditorialSelectProps> = ({
         title={displayLabel}
         onClick={() => !disabled && setOpen((prev) => !prev)}
         onKeyDown={handleTriggerKeyDown}
-        className={`w-full h-11 sm:h-9 px-2.5 flex items-center justify-between gap-2 rounded-md border text-xs font-semibold transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-editorial ${
+        className={`w-full h-11 sm:h-9 px-2 sm:px-2.5 flex items-center justify-between gap-1 sm:gap-2 rounded-md border text-[11.5px] sm:text-xs font-semibold transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-editorial ${
           disabled
             ? 'border-rule bg-subtle/60 text-ink-muted cursor-not-allowed'
             : open
@@ -108,7 +108,7 @@ export const EditorialSelect: React.FC<EditorialSelectProps> = ({
             : 'border-rule bg-surface text-ink-primary hover:border-rule-strong'
         }`}
       >
-        <span className="flex items-center gap-2 min-w-0 flex-1">
+        <span className="flex items-center gap-1.5 sm:gap-2 min-w-0 flex-1">
           <Calendar className="w-3.5 h-3.5 text-ink-muted shrink-0" />
           <span className="truncate whitespace-nowrap text-left sm:hidden">
             {mobileDisplayLabel}
