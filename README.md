@@ -24,16 +24,16 @@ Daily Schedule (04:15 AM ICT via cron-job.org -> GitHub Actions workflow_dispatc
             (+ Optional Reddit OAuth2 oauth.reddit.com if configured)
             + Preserves both original external article URL (`extra_source_urls`) & discussion thread
   │
-  ▼  Zero-Cost URL Canonicalization + DB URL Pre-Dedup (skips already-published URLs before AI)
+  ▼  Zero-Cost URL Canonicalization + Asymmetric DB Pre-Dedup (verified never blocked by rumors; late rumors linking verified URLs dropped early)
   │
   ▼  Stage 1: Anthropic Message Batches API — claude-haiku-5-5 (Thinking: Disabled)
   │    • Prompt Caching + XML-Sandboxed Prompt Injection Defense (escaped `<`/`>`)
   │    • Strictly separated Verified & Rumor chunks (<= 30 items / 100k tokens per chunk)
-  │    • Lossless 5–10 Fact Extraction + URL Merging + Image Whitelist Gate 1
+  │    • Lossless 5–10 Fact Extraction + URL Merging (preserves companion `extra_source_urls`) + Image Whitelist Gate 1
   │
   ▼  Stage 2: Anthropic Message Batches API — claude-sonnet-5-5 (Adaptive Thinking: Medium)
-  │    • Cross-day anti-duplication (past 7 days of published verified & rumor topics)
-  │    • 3-Way Rumor-vs-Verified Deconfliction & UUID-scoped Rumor Graduation (`superseded_rumor_slugs`)
+  │    • Cross-day anti-duplication (past 7d verified + past 30d active rumor topics)
+  │    • 3-Way Rumor-vs-Verified Deconfliction & UUID-scoped Rumor Graduation (semantic + deterministic URL overlap via `superseded_rumor_slugs`)
   │    • Category-adaptive 3–5 Section Thai Editorial Brief (zero N/A filler, Common Era years,
   │      zero Markdown leakage) + Audit Gate 2
   │    • Explicit Option 3B Timeout Fallback (cancels batch at 20m & runs remaining chunks via Standard API)
@@ -81,10 +81,11 @@ Ainews/
 │   │   └── deduplicator.py            # Canonical URL dedup & strict verified/rumor stream isolation
 │   ├── ai_processor/
 │   │   ├── batch_client.py            # Anthropic Message Batches API + Option 3B Fallback
-│   │   ├── stage1_haiku.py            # Stage 1 chunking, execution & Gate 1 enforcement
-│   │   └── stage2_opus.py             # Stage 2 editorial synthesis (default Sonnet 5.5) & Gate 2
+│   │   ├── stage1_haiku.py            # Stage 1 chunking, Gate 1 & companion extra_source_urls preservation
+│   │   └── stage2_opus.py             # Stage 2 editorial synthesis (Sonnet 5.5), Gate 2 & URL+semantic rumor graduation
 │   └── db/
-│       ├── supabase_client.py         # 7d dedup context, batch URL dedup, idempotent upsert & audit log
+│       ├── supabase_client.py         # 7d verified + 30d active rumor dedup context, idempotent upsert & audit log
+│       ├── backfill_rumor_sources.py  # Safe dry-run/apply HN Algolia article backfill & confirmed-rumor audit
 │       └── check_connection.py        # Quick Supabase connectivity & table diagnostic
 ├── frontend/                          # React + TypeScript + Vite + Tailwind CSS Dashboard
 │   ├── vercel.json                    # Vercel CSP & security headers

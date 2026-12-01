@@ -140,8 +140,20 @@ const truncated = utils.truncateThaiAtWordBoundary(
 assert.ok(truncated.endsWith('…'));
 assert.ok(!truncated.endsWith('แหล่งข่าว…'), `Should trim dangling ending: ${truncated}`);
 
-// 6. Component regression checks for Qa_test01.md 15/15 items
+// QA-R3-MIN-02: Should strip stranded next-clause English subject before Thai reporting verb
+const strandedSubjectTruncated = utils.truncateThaiAtWordBoundary(
+  'Google ประกาศการควบคุมใหม่สำหรับ Search Services History ที่ให้ผู้ใช้ปฏิเสธการใช้ข้อมูลฝึกโมเดล AI แต่ยังเก็บประวัติการค้นหาในบัญชี TechCrunch รายงานว่าผู้ใช้ยังต้องตั้งค่าแยกต่างหาก',
+  148
+);
+assert.ok(strandedSubjectTruncated.endsWith('…'));
+assert.ok(
+  !strandedSubjectTruncated.includes('TechCrunch'),
+  `Should not strand next-clause subject TechCrunch: ${strandedSubjectTruncated}`
+);
+
+// 6. Component regression checks for Qa_test01.md (15/15) + Qa_test03_final.md (Round 3)
 const appSrc = readSrc('App.tsx');
+const cssSrc = readSrc('index.css');
 const filterSrc = readSrc('components/FilterBar.tsx');
 const selectSrc = readSrc('components/EditorialSelect.tsx');
 const headerSrc = readSrc('components/Header.tsx');
@@ -156,15 +168,27 @@ assert.ok(appSrc.includes('missingNewsNotice'), 'App must notify on nonexistent 
 assert.ok(appSrc.includes('FooterInfoModal'), 'App must include editorial transparency modal in footer');
 assert.ok(appSrc.includes('วันนี้ยังไม่มีข่าวลือ'), 'Missing honest empty Rumor Radar state');
 
+// QA-R3-MAJ-01: Atomic 1-frame theme switch (no desynced CSS variable transitions)
+assert.ok(appSrc.includes('useLayoutEffect'), 'App must apply theme in useLayoutEffect before paint');
+assert.ok(appSrc.includes("classList.add('theme-switching')"), 'App must suppress transitions atomically during theme toggle');
+assert.ok(cssSrc.includes('html.theme-switching'), 'index.css must define html.theme-switching transition reset');
+assert.ok(!cssSrc.includes('transition: background-color 180ms ease'), 'body must not lag behind instant surface theme swaps');
+assert.ok(!cardSrc.includes('transition-all'), 'NewsCard must not transition background-color via transition-all');
+
 assert.ok(!filterSrc.includes('<select'), 'FilterBar should use EditorialSelect instead of buggy native <select>');
 assert.ok(filterSrc.includes('EditorialSelect'), 'FilterBar must render EditorialSelect');
 assert.ok(filterSrc.includes('type="text"'), 'Search input must be type="text" to avoid double X icon');
 assert.ok(filterSrc.includes('ตัวกรอง'), 'Mobile filter drawer button required');
 assert.ok(filterSrc.includes('ทั้งคลัง') && filterSrc.includes('ฉบับนี้'), 'Inline search scope toggle required');
 assert.ok(filterSrc.includes('border-dashed border-rule-strong'), 'Disabled company chips need accessible contrast');
+// QA-R3-MIN-02 (1): Partial boundary week/day must show loading label during archive hydration
+assert.ok(filterSrc.includes('isPartialBoundary') && filterSrc.includes('กำลังโหลด...'), 'FilterBar must hide partial boundary count while archiveHydrating');
 assert.ok(selectSrc.includes('aria-haspopup="listbox"'), 'EditorialSelect must be accessible listbox');
 
 assert.ok(headerSrc.includes('ฉบับย้อนหลัง'), 'Header must distinguish archived editions from live edition');
+// QA-R3-MIN-01: Narrow 360px mobile header must never clip AINEWS logo
+assert.ok(headerSrc.includes('whitespace-nowrap shrink-0'), 'Header AINEWS wordmark must stay shrink-0 whitespace-nowrap');
+assert.ok(headerSrc.includes('min-[375px]:inline'), 'Header must compact bookmark text below 375px to give AINEWS breathing room');
 
 assert.ok(tabSrc.includes('ResizeObserver'), 'TabNavigation must observe resize for tablet/narrow desktop scroll arrows');
 assert.ok(tabSrc.includes('เลื่อนดูหมวดหมู่ถัดไป'), 'TabNavigation must provide scroll arrow when overflowing');
@@ -172,8 +196,13 @@ assert.ok(tabSrc.includes('เลื่อนดูหมวดหมู่ถ�
 assert.ok(cardSrc.includes('loading="eager"') && cardSrc.includes('fetchPriority="high"'), 'Featured image eager + high');
 assert.ok(cardSrc.includes('href={articleHref}'), 'NewsCard must use semantic <a href> for Middle-click support');
 assert.ok(cardSrc.includes('>ทางการ<'), 'Mobile shield badge must show readable text label');
+// QA-R3-MIN-02 (2b): Hero Card displays complete curated TL;DR without line-clamp-3 chopping
+assert.ok(cardSrc.includes('teaserText.length <= 420'), 'Hero Card should display complete TL;DR standfirst');
+assert.ok(!cardSrc.includes("normal: 'line-clamp-3'"), 'Hero Card should not line-clamp-3 chop standfirst');
 
 assert.ok(modalSrc.includes('getItemPublishedWeekId(item)'), 'ReaderModal must display ICT publication week');
 assert.ok(modalSrc.includes('flex-wrap items-center justify-between'), 'ReaderModal toolbar must wrap safely');
+// QA-R3-MIN-02 (2a): Rumor Radar modal distinguishes original article vs community discussion thread
+assert.ok(modalSrc.includes('บทความต้นทาง') && modalSrc.includes('กระทู้คอมมูนิตี้'), 'ReaderModal must distinguish original article from community thread for rumors');
 
-console.log('ALL FRONTEND QA REGRESSION TESTS PASSED (6/6 suites, 15/15 Qa_test01 invariants)!');
+console.log('ALL FRONTEND QA REGRESSION TESTS PASSED (6/6 suites, Qa_test01 15/15 + Qa_test03_final Round 3 invariants)!');

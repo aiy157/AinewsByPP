@@ -447,7 +447,13 @@ export function localizeSectionHeading(
 // ============================================================================
 
 const DANGLING_THAI_END_RE =
-  /(?:\s*(?:จาก|ของ|ที่|และ|หรือ|แต่|ใน|กับ|ว่า|เพื่อ|โดย|เป็น|ซึ่ง|อัน|จน|ให้|ต่อ|ด้าน|เรื่อง|แหล่งข่าว|รายงาน|ระบุ|พบว่า|กล่าวว่า))+$/u;
+  /(?:\s*(?:จาก|ของ|ที่|และ|หรือ|แต่|ใน|กับ|ว่า|เพื่อ|โดย|เป็น|ซึ่ง|อัน|จน|ให้|ต่อ|ด้าน|เรื่อง|รวมถึง|สำหรับ|ผ่าน|บน|ตาม|อย่าง|เช่น|ตั้งแต่|แหล่งข่าว|รายงาน|ระบุ|พบว่า|กล่าวว่า))+$/u;
+
+const NEXT_CLAUSE_VERB_START_RE =
+  /^(?:รายงาน|ระบุ|เผย|เปิดเผย|กล่าว|ชี้|อ้าง|เสริม|คาด|พบว่า|เตือน|ตั้งข้อสังเกต|อธิบาย|ยืนยัน|ปฏิเสธ|เตรียม|ประกาศ|วางแผน|กำลัง|ได้|จะ|อาจ|ยัง)/u;
+
+const TRAILING_STRANDED_SUBJECT_RE =
+  /\s+(?:The\s+Verge|Financial\s+Times|Ars\s+Technica|MIT\s+Technology\s+Review|Hacker\s+News|[A-Z][A-Za-z0-9.&-]{1,24})$/;
 
 export function truncateThaiAtWordBoundary(
   text: string,
@@ -456,18 +462,33 @@ export function truncateThaiAtWordBoundary(
   const trimmed = text.trim();
   if (!trimmed || trimmed.length <= maxChars) return trimmed;
 
-  // Prefer snapping to a clean Thai sentence/clause space if one exists in the last ~35% of budget
+  // Prefer snapping to a clean Thai sentence/clause space if one exists in the last ~38% of budget
   const minClauseLen = Math.floor(maxChars * 0.62);
   const slice = trimmed.slice(0, maxChars);
   const lastSpaceIdx = slice.lastIndexOf(' ');
   if (lastSpaceIdx >= minClauseLen) {
-    const candidate = slice
-      .slice(0, lastSpaceIdx)
-      .trimEnd()
+    let rawCandidate = slice.slice(0, lastSpaceIdx).trimEnd();
+    const remainder = trimmed.slice(lastSpaceIdx).trimStart();
+
+    // If the token right before the space is an English/media subject introducing the next Thai clause
+    // (e.g. "...ในบัญชี TechCrunch รายงานว่า..."), step back before that subject cleanly.
+    if (
+      NEXT_CLAUSE_VERB_START_RE.test(remainder) &&
+      TRAILING_STRANDED_SUBJECT_RE.test(rawCandidate)
+    ) {
+      const steppedBack = rawCandidate
+        .replace(TRAILING_STRANDED_SUBJECT_RE, '')
+        .trimEnd();
+      if (steppedBack.length >= Math.floor(maxChars * 0.45)) {
+        rawCandidate = steppedBack;
+      }
+    }
+
+    const candidate = rawCandidate
       .replace(/[.,;:—–-]+$/, '')
       .replace(DANGLING_THAI_END_RE, '')
       .trimEnd();
-    if (candidate.length >= Math.floor(maxChars * 0.5)) {
+    if (candidate.length >= Math.floor(maxChars * 0.45)) {
       return `${candidate}…`;
     }
   }

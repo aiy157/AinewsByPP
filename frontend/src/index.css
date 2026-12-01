@@ -67,7 +67,16 @@
     background-color: rgb(var(--bg-canvas));
     color: rgb(var(--ink-primary));
     line-height: 1.75;
-    transition: background-color 180ms ease, color 180ms ease;
+  }
+
+  /* Atomic 1-frame theme switch: prevents CSS variable transitions from desyncing */
+  html.theme-switching,
+  html.theme-switching *,
+  html.theme-switching *::before,
+  html.theme-switching *::after {
+    transition: none !important;
+    transition-duration: 0s !important;
+    transition-delay: 0s !important;
   }
 
   h1, h2, h3, h4 {

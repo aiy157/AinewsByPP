@@ -20,9 +20,9 @@ GitHub Actions (.github/workflows/daily_news_pipeline.yml)
   ├── Pipe 1: rss_fetcher.py (15 RSS Feeds, cap 125, SSRF-safe, auto-route "[ลือ]" -> rumor)
   ├── Pipe 2: community_rumor_fetcher.py (HN Algolia + Lobste.rs + optional Reddit, cap 25)
   ├── Image Extraction: image_extractor.py (RSS media -> <head> og:image -> NULL)
-  ├── Zero-Cost Pre-Dedup: deduplicator.py (URL canonicalization + เทียบ URL ล่าสุด 7 วันใน DB)
-  ├── Stage 1: stage1_haiku.py (claude-haiku-5-5, thinking=disabled, chunk <=30 / 100k tokens)
-  ├── Stage 2: stage2_opus.py  (claude-sonnet-5-5, adaptive thinking=medium, 3-way rumor dedup)
+  ├── Zero-Cost Pre-Dedup: deduplicator.py (URL canonicalization + Asymmetric DB dedup: verified ไม่ถูกบล็อกโดย rumor; ตัด rumor ที่ลิงก์ข่าว verified แล้วทิ้งฟรี)
+  ├── Stage 1: stage1_haiku.py (claude-haiku-5-5, thinking=disabled, chunk <=30 / 100k tokens, คง companion extra_source_urls)
+  ├── Stage 2: stage2_opus.py  (claude-sonnet-5-5, adaptive thinking=medium, 7d verified + 30d active rumor graduation ทั้ง semantic + exact URL match)
   └── Upsert: supabase_client.py (per-item Asia/Bangkok week_id/batch_type + URL dedup + rumor graduation)
   ▼
 Supabase PostgreSQL (public.news_items + public.pipeline_runs)
@@ -46,25 +46,26 @@ Frontend React SPA (Vercel Auto-Deploy จาก branch main, Root Directory = f
 | `pipeline/ingestion/rss_fetcher.py` | ดึง RSS 15 แหล่ง + คัดพาดหัวสื่อไม่เป็นทางการที่ขึ้นต้น `[ลือ]`/`[Rumor]`/`Leak:` เข้า `status='rumor'` |
 | `pipeline/ingestion/community_rumor_fetcher.py` | ดึง HN Algolia + Lobste.rs พร้อมแนบ `extra_source_urls` แยกลิงก์บทความต้นทางคู่กับกระทู้พูดคุย |
 | `pipeline/ingestion/image_extractor.py` | ดึงภาพปกจริง 3 ด่าน (RSS → `<head>` `og:image` ผ่าน `http_safety` → `None`) |
-| `pipeline/ingestion/deduplicator.py` | ทำ URL Canonicalization, แยก Stream `verified`/`rumor` เด็ดขาด และตัด URL ที่เคยลงแล้วออกก่อนส่ง AI |
+| `pipeline/ingestion/deduplicator.py` | ทำ URL Canonicalization, แยก Stream `verified`/`rumor` เด็ดขาด และ Asymmetric Pre-Dedup (ไม่ให้ rumor บล็อก verified และตัด late rumor ที่ลิงก์ข่าว verified แล้วออกก่อนส่ง AI) |
 | `pipeline/ai_processor/batch_client.py` | เรียก Anthropic Message Batches API + Option 3B Fallback (ยกเลิก Batch หลังรอเกิน 20 นาที เก็บส่วนที่เสร็จแล้วและยิง Standard เฉพาะส่วนที่เหลือ) |
-| `pipeline/ai_processor/stage1_haiku.py` | แบ่ง Chunk แยก `verified`/`rumor`, ยิง Stage 1, ตรวจ Gate 1 (URL/Image Whitelist) |
-| `pipeline/ai_processor/stage2_opus.py` | ยิง Stage 2 (ชื่อไฟล์เดิมคงไว้เพื่อ backward compatibility แต่ค่าเริ่มต้นใช้ `claude-sonnet-5-5`), ตรวจ Gate 2 |
-| `pipeline/db/supabase_client.py` | อ่านบริบท 7 วันล่าสุด, กัน URL ซ้ำใน Batch, Upsert, ลบข่าวลือเก่าที่ยืนยันแล้ว (`delete_superseded_rumors` แบบล็อก UUID + `status='rumor'`), บันทึก `pipeline_runs` |
+| `pipeline/ai_processor/stage1_haiku.py` | แบ่ง Chunk แยก `verified`/`rumor`, ยิง Stage 1, ตรวจ Gate 1 (URL/Image Whitelist รวม `extra_source_urls` พร้อมแนบลิงก์บทความต้นทางแบบ deterministic) |
+| `pipeline/ai_processor/stage2_opus.py` | ยิง Stage 2 (ค่าเริ่มต้น `claude-sonnet-5-5`), ตรวจ Gate 2, คงลิงก์บทความต้นทางของข่าวลือ, และลบข่าวลือเก่าที่ยืนยันแล้วทั้งแบบ semantic + deterministic URL overlap |
+| `pipeline/db/supabase_client.py` | อ่านบริบท `verified` 7 วัน + `rumor` 30 วันแบบแยกชุด URL (`PublishedDedupContext`), กัน URL ซ้ำใน Batch, Upsert, ลบข่าวลือเก่า (`delete_superseded_rumors` ล็อก UUID + `status='rumor'`), บันทึก `pipeline_runs` |
+| `pipeline/db/backfill_rumor_sources.py` | สคริปต์บำรุงรักษา (ค่าเริ่มต้น `--dry-run`, ใช้ `--apply` / `--prune-confirmed-rumors` เพื่อเขียนจริง): ดึงลิงก์บทความต้นทางจาก HN Algolia API ให้ข่าว `Rumor Radar` เก่า + ตรวจข่าวลือที่ตรงกับข่าวจริงใน DB |
 
 ### 2.2 Frontend Dashboard (`frontend/`)
 | ไฟล์ | หน้าที่หลัก |
 | :--- | :--- |
-| `frontend/src/App.tsx` | State หลัก, Progressive 2-Phase Load, URL/History Routing, Single-Source-of-Truth Counts, Quiet-Day Continuation Panel, Footer Transparency |
-| `frontend/src/lib/editorialUtils.ts` | **แกนตรรกะกลาง:** วันที่ ค.ศ. ไทย (`Asia/Bangkok`), ISO Week/Cycle จาก `published_at`, ตัวจำแนกป้ายความน่าเชื่อถือ 5 ระดับ, ค้นหาหลายคำ AND, ล้างข้อความเทมเพลตเก่า, ตัดคำไทยจบสวย, `parseUrlState` / `buildUrlFromState` |
+| `frontend/src/App.tsx` | State หลัก, Atomic 1-Frame Theme Switch (`useLayoutEffect` + `html.theme-switching`), Progressive 2-Phase Load, URL/History Routing, Single-Source-of-Truth Counts, Quiet-Day Continuation Panel, Footer Transparency |
+| `frontend/src/lib/editorialUtils.ts` | **แกนตรรกะกลาง:** วันที่ ค.ศ. ไทย (`Asia/Bangkok`), ISO Week/Cycle จาก `published_at`, ตัวจำแนกป้ายความน่าเชื่อถือ 5 ระดับ, ค้นหาหลายคำ AND, ล้างข้อความเทมเพลตเก่า, ตัดคำไทยจบสวย (กันประธานประโยคถัดไปติดค้าง), `parseUrlState` / `buildUrlFromState` |
 | `frontend/src/lib/supabase.ts` | Client อ่าน Supabase (ตรวจ JWT `role === 'anon'` กันเผลอใส่ Service Key) + โหลด 2 จังหวะ (`fetchInitialNewsItems` 24 ข่าวล่าสุด → `fetchRemainingArchiveItems` เบื้องหลัง) |
 | `frontend/src/lib/urlSafety.ts` | ตรวจสอบลิงก์ภายนอก/รูปภาพให้รับเฉพาะ `http(s)` ที่ปลอดภัย (กัน `javascript:` / XSS) |
-| `frontend/src/components/Header.tsx` | แถบสถานะฉบับ (`● อัปเดตสด` vs `ฉบับย้อนหลัง`) + Sticky Masthead กะทัดรัด (โลโก้คลิกกลับ `/`, ปุ่มบันทึก, ฟอนต์ `ก/ก+/ก++`, Dark/Light Mode) |
+| `frontend/src/components/Header.tsx` | แถบสถานะฉบับ (`● อัปเดตสด` vs `ฉบับย้อนหลัง`) + Sticky Masthead กะทัดรัด (โลโก้ `shrink-0` ไม่ถูกตัดบนจอ `360px`, ซ่อนคำ `"บันทึก"` ใต้ `375px` คงไอคอน+ตัวเลข 44px, ฟอนต์ `ก/ก+/ก++`, Dark/Light Mode) |
 | `frontend/src/components/TabNavigation.tsx` | แท็บหมวดหมู่ 6 แท็บ + ป้ายอธิบายขอบเขตตัวเลขแท็บ + `ResizeObserver` แสดงปุ่มลูกศรเลื่อนซ้าย/ขวาทุกขนาดจอที่แท็บล้น |
-| `frontend/src/components/FilterBar.tsx` | สวิตช์รายวัน/รายสัปดาห์, `EditorialSelect`, ปุ่ม `ตัวกรอง` แบบพับได้บนมือถือ, ช่องค้นหา + สวิตช์ `[ทั้งคลัง \| ฉบับนี้]`, แท็กบริษัท (แสดงครบทุกค่ายพร้อม disabled contrast สูง) |
+| `frontend/src/components/FilterBar.tsx` | สวิตช์รายวัน/รายสัปดาห์, `EditorialSelect` (แสดง `กำลังโหลด...` แทนตัวเลขบางส่วนบนวัน/สัปดาห์ขอบตัดระหว่าง Hydrate), ปุ่ม `ตัวกรอง` แบบพับได้บนมือถือ, ช่องค้นหา + สวิตช์ `[ทั้งคลัง \| ฉบับนี้]`, แท็กบริษัท (แสดงครบทุกค่ายพร้อม disabled contrast สูง) |
 | `frontend/src/components/EditorialSelect.tsx` | Custom Accessible Dropdown บรรทัดเดียว (แทน native `<select>` แก้ปัญหาลูกศรซ้อนและข้อความล้นกรอบ) |
-| `frontend/src/components/NewsCard.tsx` | การ์ดแบบ stretched `<a href="?news=...">` (รองรับ Middle-click/Ctrl+Click เปิดแท็บใหม่), ป้ายความน่าเชื่อถือ 5 ระดับ, ภาพ Lead `loading="eager"` + `fetchPriority="high"`, ปลด clamp บน `ก++` |
-| `frontend/src/components/ReaderModal.tsx` | หน้าต่างอ่านละเอียด 4 ชั้น, แถบหมายเหตุพรีปรินต์/สื่อรอยืนยัน/ข่าวลือ, ปุ่มแชร์ลิงก์/คัดลอก/บันทึก, คีย์บอร์ด `← / → / Esc`, Focus Trap |
+| `frontend/src/components/NewsCard.tsx` | การ์ดแบบ stretched `<a href="?news=...">` (รองรับ Middle-click/Ctrl+Click เปิดแท็บใหม่), ป้ายความน่าเชื่อถือ 5 ระดับ, Hero Card แสดง `tldr_th` ครบจบประโยค (`line-clamp-none`), ใช้ `transition-[border-color,box-shadow]`, ภาพ Lead `loading="eager"` + `fetchPriority="high"` |
+| `frontend/src/components/ReaderModal.tsx` | หน้าต่างอ่านละเอียด 4 ชั้น, แถบหมายเหตุพรีปรินต์/สื่อรอยืนยัน/ข่าวลือ, แยกป้าย `บทความต้นทาง` vs `กระทู้คอมมูนิตี้` ใน Rumor Radar, ปุ่มแชร์ลิงก์/คัดลอก/บันทึก, คีย์บอร์ด `← / → / Esc`, Focus Trap |
 | `frontend/src/components/FooterInfoModal.tsx` | หน้าต่างความโปร่งใสท้ายเว็บ (เกี่ยวกับ AINEWS / แหล่งข่าว & เกณฑ์ตรวจสอบ / แจ้งแก้ไข) |
 | `frontend/src/components/BroadsheetSkeleton.tsx` | Skeleton ระหว่างโหลดครั้งแรกและรอ Hydrate คลังย้อนหลัง (ป้องกันแฟลชเลข `0`) |
 | `frontend/src/components/ErrorBoundary.tsx` | React Error Boundary กันหน้าขาวเมื่อเกิด Runtime Error |
@@ -162,5 +163,6 @@ npm run preview   # พรีวิว production build ที่ http://localho
 ---
 
 ## 6. ประวัติการอัปเดตสำคัญ (Changelog Highlights)
+- **v2.3.1 (1 ธ.ค. 2026 — QA Round 3 + Official Rumor Graduation):** ปิดบั๊ก `Qa_test03_final.md` ครบทุกข้อ (สลับธีมแบบ Atomic 1-Frame ผ่าน `useLayoutEffect` + `html.theme-switching` แก้สีค้าง >1.2 วิ, แก้โลโก้ `AINEWS` โดนตัดบนจอ `360px`, ซ่อนยอดบางส่วนบน `W48` ด้วย `กำลังโหลด...` ระหว่าง Hydrate, แสดง `tldr_th` เต็มจบประโยคบน Hero Card, แยกป้าย `บทความต้นทาง` vs `กระทู้คอมมูนิตี้` ใน `ReaderModal`), แก้บั๊ก `stage1_haiku.py` ที่ตัด `extra_source_urls`, ขยาย Rumor Graduation เป็น 30 วัน + Asymmetric URL Pre-Dedup + Deterministic URL-overlap Graduation, และเพิ่มสคริปต์ `pipeline/db/backfill_rumor_sources.py`
 - **v2.3 (ธ.ค. 2026 — Handover Ready):** ปิดบั๊ก QA ครบทุกชุด (`Qa_test01.md` 15/15 + รอบก่อนหน้า 3 รอบ, `0` Console Error, `0` HTTP 4xx/5xx): คำนวณสัปดาห์/ช่วงวันตาม `published_at` เวลาไทยทั้งหน้าเว็บและ Pipeline, จัดลำดับ URL > localStorage, Custom `EditorialSelect`, แท็บเลื่อนได้ด้วย `ResizeObserver`, Mobile Filter Drawer กะทัดรัด, การ์ด `<a href>` รองรับ Middle-click, ลิงก์ความโปร่งใสใน Footer + `FooterInfoModal`, ป้ายพรีปรินต์ ArXiv ครบ 100%, และชุด `npm test` Regression Suite
 - **v2.2 (พ.ย. 2026):** ยกระดับสู่ Daily Sonnet 5.5 + 3-Way Rumor-vs-Verified Graduation + Security Hardening เต็มระบบ (CI/CD, SSRF, CSP, RLS, XSS, XML Escaping) + Brand Logo & SVG Favicon

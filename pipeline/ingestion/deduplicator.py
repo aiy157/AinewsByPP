@@ -65,18 +65,27 @@ def deduplicate_stream(items: List[RawScrapedItem]) -> List[RawScrapedItem]:
 def filter_out_published_urls(
     items: List[RawScrapedItem],
     published_urls: Set[str],
+    *,
+    extra_blocked_urls: Set[str] | None = None,
 ) -> Tuple[List[RawScrapedItem], int]:
     """
-    Zero-cost pre-AI dedup: drops any raw item whose canonical URL is already stored
-    in Supabase public.news_items from recent runs.
+    Zero-cost pre-AI dedup: drops any raw item whose canonical primary URL is in
+    `published_urls`, or whose companion `extra_source_urls` match `extra_blocked_urls`
+    (e.g. a late HN rumor linking to an article already published as status='verified').
     """
-    if not published_urls:
+    if not published_urls and not extra_blocked_urls:
         return items, 0
 
     kept: List[RawScrapedItem] = []
     dropped = 0
     for item in items:
-        if canonicalize_url(item.url) in published_urls:
+        if published_urls and canonicalize_url(item.url) in published_urls:
+            dropped += 1
+            continue
+        if extra_blocked_urls and any(
+            canonicalize_url(extra.url) in extra_blocked_urls
+            for extra in (getattr(item, "extra_source_urls", None) or [])
+        ):
             dropped += 1
             continue
         kept.append(item)

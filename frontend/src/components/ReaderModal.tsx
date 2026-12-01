@@ -78,12 +78,24 @@ function splitSectionTitleAndBody(rawBullet: string): {
   };
 }
 
+const COMMUNITY_DISCUSSION_HOSTS = new Set([
+  'news.ycombinator.com',
+  'lobste.rs',
+  'reddit.com',
+  'old.reddit.com',
+]);
+
 function getHostname(url: string): string {
   try {
     return new URL(url).hostname.replace(/^www\./, '');
   } catch {
     return url;
   }
+}
+
+function isCommunityDiscussionUrl(url: string): boolean {
+  const host = getHostname(url).toLowerCase();
+  return COMMUNITY_DISCUSSION_HOSTS.has(host) || host.endsWith('.reddit.com');
 }
 
 async function copyTextToClipboard(payload: string): Promise<boolean> {
@@ -227,7 +239,15 @@ export const ReaderModal: React.FC<ReaderModalProps> = ({
     .map((s) => ({ ...s, safeUrl: getSafeExternalUrl(s.url) }))
     .filter((s): s is typeof s & { safeUrl: string } => s.safeUrl !== null);
   const officialLinks = safeSourceLinks.filter((s) => s.is_official);
-  const referenceLinks = safeSourceLinks.filter((s) => !s.is_official);
+  const referenceLinks = safeSourceLinks
+    .filter((s) => !s.is_official)
+    .sort((a, b) => {
+      if (!isRumor) return 0;
+      return (
+        Number(isCommunityDiscussionUrl(a.safeUrl)) -
+        Number(isCommunityDiscussionUrl(b.safeUrl))
+      );
+    });
 
   const categoryLabel =
     item.category && CATEGORY_LABELS[item.category]
@@ -686,34 +706,45 @@ export const ReaderModal: React.FC<ReaderModalProps> = ({
                   );
                 })}
 
-                {referenceLinks.map((src, i) => (
-                  <a
-                    key={`ref-${i}`}
-                    href={src.safeUrl}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="flex items-center justify-between gap-3 px-4 py-3 sm:py-2.5 hover:bg-subtle/70 transition-colors"
-                  >
-                    <div className="flex items-center gap-2.5 min-w-0">
-                      <span
-                        className={`shrink-0 text-[10px] font-bold uppercase tracking-wider px-1.5 py-0.5 rounded ${
-                          isRumor
-                            ? 'bg-rumor-soft text-rumor'
-                            : 'bg-subtle text-ink-secondary'
-                        }`}
-                      >
-                        {isRumor ? 'คอมมูนิตี้' : 'สื่ออ้างอิง'}
-                      </span>
-                      <span className="text-xs font-medium text-ink-primary truncate">
-                        {src.title}
-                      </span>
-                      <span className="hidden sm:inline text-[11px] text-ink-muted truncate">
-                        {getHostname(src.safeUrl)}
-                      </span>
-                    </div>
-                    <ExternalLink className="w-3.5 h-3.5 text-ink-muted shrink-0" />
-                  </a>
-                ))}
+                {referenceLinks.map((src, i) => {
+                  const isCommunityThread =
+                    isRumor && isCommunityDiscussionUrl(src.safeUrl);
+                  const isRumorOriginalArticle = isRumor && !isCommunityThread;
+                  return (
+                    <a
+                      key={`ref-${i}`}
+                      href={src.safeUrl}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="flex items-center justify-between gap-3 px-4 py-3 sm:py-2.5 hover:bg-subtle/70 transition-colors"
+                    >
+                      <div className="flex items-center gap-2.5 min-w-0">
+                        <span
+                          className={`shrink-0 text-[10px] font-bold uppercase tracking-wider px-1.5 py-0.5 rounded ${
+                            isCommunityThread
+                              ? 'bg-rumor-soft text-rumor'
+                              : isRumorOriginalArticle
+                              ? 'bg-editorial-soft text-editorial'
+                              : 'bg-subtle text-ink-secondary'
+                          }`}
+                        >
+                          {isCommunityThread
+                            ? 'กระทู้คอมมูนิตี้'
+                            : isRumorOriginalArticle
+                            ? 'บทความต้นทาง'
+                            : 'สื่ออ้างอิง'}
+                        </span>
+                        <span className="text-xs font-medium text-ink-primary truncate">
+                          {src.title}
+                        </span>
+                        <span className="hidden sm:inline text-[11px] text-ink-muted truncate">
+                          {getHostname(src.safeUrl)}
+                        </span>
+                      </div>
+                      <ExternalLink className="w-3.5 h-3.5 text-ink-muted shrink-0" />
+                    </a>
+                  );
+                })}
               </div>
             </div>
           )}

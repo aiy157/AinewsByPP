@@ -32,7 +32,7 @@ from pipeline.config import (
     load_config,
     resolve_batch_type_and_window,
 )
-from pipeline.db.supabase_client import AinewsSupabaseClient
+from pipeline.db.supabase_client import AinewsSupabaseClient, PublishedDedupContext
 from pipeline.ingestion.community_rumor_fetcher import fetch_rumor_community_items
 from pipeline.ingestion.deduplicator import (
     filter_out_published_urls,
@@ -157,36 +157,44 @@ def run_pipeline(
         max_rumor=config.max_rumor_items,
     )
 
-    # Zero-cost DB URL pre-dedup: read recent published URLs & topics before Stage 1
+    # Zero-cost DB URL pre-dedup: read recent verified (7d) + active rumors (30d) before Stage 1.
+    # Asymmetric dedup: verified_items only skip already-verified URLs (never blocked by prior rumors,
+    # so official updates always enter Stage 2 and graduate/delete stale rumors); rumor_items skip
+    # already-published verified & rumor URLs plus late rumors linking already-verified articles.
     db: Optional[AinewsSupabaseClient] = None
-    recent_published_topics: List[Dict[str, Any]] = []
-    published_urls: Set[str] = set()
+    dedup_ctx = PublishedDedupContext()
     dropped_verified_urls = 0
     dropped_rumor_urls = 0
 
     if not dry_run:
         db = AinewsSupabaseClient(config.supabase_url, config.supabase_service_role_key)
-        recent_published_topics, published_urls = db.fetch_recent_published_context(
-            days=config.dedup_lookback_days
+        dedup_ctx = db.fetch_published_dedup_context(
+            days=config.dedup_lookback_days,
+            rumor_days=30,
         )
     elif config.supabase_url and config.supabase_service_role_key and "your-project-id" not in config.supabase_url:
         try:
             db = AinewsSupabaseClient(config.supabase_url, config.supabase_service_role_key)
-            recent_published_topics, published_urls = db.fetch_recent_published_context(
-                days=config.dedup_lookback_days
+            dedup_ctx = db.fetch_published_dedup_context(
+                days=config.dedup_lookback_days,
+                rumor_days=30,
             )
         except Exception as exc:
             logger.info("[DRY-RUN] Skipping optional DB pre-dedup preview: %s", exc)
 
-    if published_urls:
+    recent_published_topics: List[Dict[str, Any]] = dedup_ctx.topics
+    if dedup_ctx.verified_urls or dedup_ctx.rumor_urls:
         verified_items, dropped_verified_urls = filter_out_published_urls(
-            verified_items, published_urls
+            verified_items,
+            dedup_ctx.verified_urls,
         )
         rumor_items, dropped_rumor_urls = filter_out_published_urls(
-            rumor_items, published_urls
+            rumor_items,
+            dedup_ctx.all_urls,
+            extra_blocked_urls=dedup_ctx.verified_urls,
         )
         logger.info(
-            "Zero-cost URL pre-dedup dropped %d already-published items (verified=%d, rumor=%d) -> remaining=%d",
+            "Zero-cost asymmetric URL pre-dedup dropped %d items (verified=%d, rumor=%d) -> remaining=%d",
             dropped_verified_urls + dropped_rumor_urls,
             dropped_verified_urls,
             dropped_rumor_urls,

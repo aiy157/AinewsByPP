@@ -158,7 +158,7 @@ export const TabNavigation: React.FC<TabNavigationProps> = ({
             type="button"
             onClick={() => handleScrollBy(-200)}
             aria-label="เลื่อนดูหมวดหมู่ก่อนหน้า"
-            className="inline-flex items-center justify-center w-8 h-8 rounded-full border border-rule bg-surface/95 text-ink-secondary shadow-sm hover:text-ink-primary active:scale-95 transition-all"
+            className="inline-flex items-center justify-center w-8 h-8 rounded-full border border-rule bg-surface/95 text-ink-secondary shadow-sm hover:text-ink-primary active:scale-95 transition-[color,transform]"
           >
             <ChevronLeft className="w-4 h-4" />
           </button>
@@ -171,7 +171,7 @@ export const TabNavigation: React.FC<TabNavigationProps> = ({
             type="button"
             onClick={() => handleScrollBy(200)}
             aria-label="เลื่อนดูหมวดหมู่ถัดไป"
-            className="inline-flex items-center justify-center w-8 h-8 rounded-full border border-rule bg-surface/95 text-ink-secondary shadow-sm hover:text-ink-primary active:scale-95 transition-all"
+            className="inline-flex items-center justify-center w-8 h-8 rounded-full border border-rule bg-surface/95 text-ink-secondary shadow-sm hover:text-ink-primary active:scale-95 transition-[color,transform]"
           >
             <ChevronRight className="w-4 h-4" />
           </button>

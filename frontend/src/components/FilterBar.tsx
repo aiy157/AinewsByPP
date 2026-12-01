@@ -94,18 +94,32 @@ export const FilterBar: React.FC<FilterBarProps> = ({
     (sortOrder !== 'latest' ? 1 : 0) +
     (viewMode === 'weekly' && selectedCycle !== 'all' ? 1 : 0);
 
-  const dayOptions: EditorialSelectOption[] = availableDays.map((day, idx) => ({
-    value: day.key,
-    label: day.label,
-    badge: idx === 0 ? `ล่าสุด · ${day.count} ข่าว` : `${day.count} ข่าว`,
-  }));
+  // While Phase-2 archive is hydrating, the oldest loaded day/week straddles the 24-row boundary
+  // and holds only a partial count; show "กำลังโหลด..." until full archive arrives.
+  const dayOptions: EditorialSelectOption[] = availableDays.map((day, idx) => {
+    const isPartialBoundary =
+      archiveHydrating && idx === availableDays.length - 1;
+    const countLabel = isPartialBoundary ? 'กำลังโหลด...' : `${day.count} ข่าว`;
+    return {
+      value: day.key,
+      label: day.label,
+      badge: idx === 0 ? `ล่าสุด · ${countLabel}` : countLabel,
+    };
+  });
 
   const weekOptions: EditorialSelectOption[] = availableWeeks.map(
-    (week, idx) => ({
-      value: week.id,
-      label: week.shortLabel,
-      badge: idx === 0 ? `ล่าสุด · ${week.count} ข่าว` : `${week.count} ข่าว`,
-    })
+    (week, idx) => {
+      const isPartialBoundary =
+        archiveHydrating && idx === availableWeeks.length - 1;
+      const countLabel = isPartialBoundary
+        ? 'กำลังโหลด...'
+        : `${week.count} ข่าว`;
+      return {
+        value: week.id,
+        label: week.shortLabel,
+        badge: idx === 0 ? `ล่าสุด · ${countLabel}` : countLabel,
+      };
+    }
   );
 
   const hasSearchText = searchQuery.trim().length > 0;

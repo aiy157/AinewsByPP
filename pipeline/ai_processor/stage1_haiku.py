@@ -26,6 +26,7 @@ from pipeline.prompts import (
 from pipeline.schemas import (
     NewsStatus,
     RawScrapedItem,
+    SourceUrlItem,
     Stage1ClusterItem,
 )
 
@@ -175,7 +176,15 @@ def run_stage1_haiku(
 
     for chunk_id, raw_output in exec_result.outputs.items():
         expected_status, chunk_items = chunk_meta_map[chunk_id]
-        allowed_chunk_urls: Set[str] = {it.url for it in chunk_items}
+        allowed_chunk_urls: Set[str] = set()
+        item_companions_by_url: Dict[str, List[SourceUrlItem]] = {}
+        for it in chunk_items:
+            allowed_chunk_urls.add(it.url)
+            extras = getattr(it, "extra_source_urls", None) or []
+            if extras:
+                item_companions_by_url[it.url] = list(extras)
+                for extra in extras:
+                    allowed_chunk_urls.add(extra.url)
         allowed_chunk_images: Set[str] = {it.image_url for it in chunk_items if it.image_url}
 
         try:
@@ -201,16 +210,33 @@ def run_stage1_haiku(
                 )
                 safe_image_credit = cluster.image_credit if safe_image_url else None
 
-                # Code-gate 3: Whitelist source URLs verbatim & deterministically enforce is_official
-                clean_sources = []
+                # Code-gate 3: Whitelist source URLs verbatim (including companion extra_source_urls)
+                # & deterministically enforce is_official
+                clean_sources: List[SourceUrlItem] = []
+                seen_src_urls: Set[str] = set()
                 for src in cluster.source_urls:
-                    if src.url in allowed_chunk_urls:
+                    if src.url in allowed_chunk_urls and src.url not in seen_src_urls:
                         is_off = (
                             False
                             if enforced_status == "rumor"
                             else _is_official_domain(src.url)
                         )
                         clean_sources.append(src.model_copy(update={"is_official": is_off}))
+                        seen_src_urls.add(src.url)
+
+                # Deterministically attach companion external article URLs (e.g. HN/Lobste.rs linked article)
+                for src in list(clean_sources):
+                    for extra in item_companions_by_url.get(src.url, []):
+                        if extra.url not in seen_src_urls:
+                            extra_off = (
+                                False
+                                if enforced_status == "rumor"
+                                else _is_official_domain(extra.url)
+                            )
+                            clean_sources.append(
+                                extra.model_copy(update={"is_official": extra_off})
+                            )
+                            seen_src_urls.add(extra.url)
 
                 if not clean_sources:
                     continue

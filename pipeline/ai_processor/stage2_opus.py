@@ -13,11 +13,14 @@ import logging
 import re
 from typing import Any, Dict, List, Set, Tuple
 
+from urllib.parse import urlparse
+
 from pipeline.ai_processor.batch_client import (
     AnthropicBatchRunner,
     BatchExecutionResult,
 )
 from pipeline.config import PROJECT_ROOT, PipelineConfig
+from pipeline.ingestion.deduplicator import canonicalize_url
 from pipeline.ingestion.http_safety import is_official_domain
 from pipeline.prompts import (
     PriorPublishedTopic,
@@ -26,11 +29,21 @@ from pipeline.prompts import (
 )
 from pipeline.schemas import (
     BatchType,
+    SourceUrlItem,
     Stage1ClusterItem,
     Stage2NewsItem,
 )
 
 logger = logging.getLogger(__name__)
+
+_COMMUNITY_DISCUSSION_HOSTS = frozenset(
+    {"news.ycombinator.com", "lobste.rs", "reddit.com", "old.reddit.com"}
+)
+
+
+def _is_community_thread_url(url: str) -> bool:
+    host = (urlparse(url).hostname or "").lower().removeprefix("www.")
+    return host in _COMMUNITY_DISCUSSION_HOSTS or host.endswith(".reddit.com")
 
 
 def _strip_accidental_markdown(text: str) -> str:
@@ -131,11 +144,18 @@ def run_stage2_opus(
         "rumor": {},
     }
     url_to_statuses: Dict[str, Set[str]] = {}
+    rumor_companion_articles: Dict[str, List[SourceUrlItem]] = {}
     for c in stage1_clusters:
         if c.image_url:
             valid_images_by_status[c.status][c.image_url] = c.image_credit
         for src in c.source_urls:
             url_to_statuses.setdefault(src.url, set()).add(c.status)
+        if c.status == "rumor" and len(c.source_urls) >= 2:
+            ext_articles = [s for s in c.source_urls if not _is_community_thread_url(s.url)]
+            if ext_articles:
+                for s in c.source_urls:
+                    if _is_community_thread_url(s.url):
+                        rumor_companion_articles.setdefault(s.url, []).extend(ext_articles)
 
     # Protect already-published rows in the same (week_id, batch_type) from silent upsert overwrite
     existing_same_bucket_slugs: Set[str] = {
@@ -187,21 +207,34 @@ def run_stage2_opus(
             continue
 
         # Keep only verbatim source URLs belonging to the same status & re-enforce is_official deterministically
-        clean_sources = []
+        clean_sources: List[SourceUrlItem] = []
+        seen_item_urls: Set[str] = set()
         for src in item.source_urls:
-            if item.status not in url_to_statuses.get(src.url, set()):
+            if item.status not in url_to_statuses.get(src.url, set()) or src.url in seen_item_urls:
                 continue
             enforced_official = (
                 False if item.status == "rumor" else is_official_domain(src.url)
             )
             clean_sources.append(src.model_copy(update={"is_official": enforced_official}))
+            seen_item_urls.add(src.url)
+
+        # Preserve companion external article URLs for Rumor Radar threads if Stage 2 omitted them
+        if item.status == "rumor":
+            for src in list(clean_sources):
+                for ext in rumor_companion_articles.get(src.url, []):
+                    if ext.url not in seen_item_urls:
+                        clean_sources.append(ext.model_copy(update={"is_official": False}))
+                        seen_item_urls.add(ext.url)
 
         if not clean_sources:
             logger.warning("[Stage2-CodeGate] Dropping '%s' due to zero valid matching source_urls.", candidate_slug)
             continue
 
-        # Sort official citations first
-        clean_sources.sort(key=lambda s: not s.is_official)
+        # Sort official citations first; for rumors place external original articles before community threads
+        if item.status == "rumor":
+            clean_sources.sort(key=lambda s: _is_community_thread_url(s.url))
+        else:
+            clean_sources.sort(key=lambda s: not s.is_official)
 
         # Status-isolated image URL + Stage-1 whitelisted credit
         status_image_map = valid_images_by_status.get(item.status, {})
@@ -249,14 +282,19 @@ def run_stage2_opus(
 
     # Quadruple-locked deterministic gate for superseded rumor graduation:
     # 1) Only when today's batch emits verified items
-    # 2) Only slugs belonging to known prior status='rumor' rows (mapped to exact row UUIDs)
-    # 3) Company tag overlap required when both sides have specific non-'Other' tags
-    # 4) Hard cap per run <= min(3, verified_count)
+    # 2) Only slugs/URLs belonging to known prior status='rumor' rows (mapped to exact row UUIDs)
+    # 3) Company tag overlap required for LLM-suggested slugs when both sides have specific non-'Other' tags
+    #    (plus deterministic exact canonical URL overlap graduation)
+    # 4) Hard cap per run <= min(6, len(verified_items_out) * 2)
     prior_rumors_by_slug: Dict[str, List[Dict[str, Any]]] = {}
+    prior_rumors_by_url: Dict[str, List[Dict[str, Any]]] = {}
     for row in (midweek_published_headlines or []):
         slug = str(row.get("cluster_slug") or "")
         if row.get("status") == "rumor" and slug:
             prior_rumors_by_slug.setdefault(slug, []).append(row)
+            for canon_url in (row.get("canonical_urls") or []):
+                if canon_url:
+                    prior_rumors_by_url.setdefault(str(canon_url), []).append(row)
 
     verified_items_out = [i for i in final_items if i.status == "verified"]
     verified_specific_tags: Set[str] = {
@@ -265,10 +303,32 @@ def run_stage2_opus(
         for tag in item.company_tags
         if tag != "Other"
     }
-    max_deletions = min(3, len(verified_items_out))
+    verified_canon_urls: Set[str] = {
+        canonicalize_url(src.url)
+        for item in verified_items_out
+        for src in item.source_urls
+    }
+    max_deletions = min(6, len(verified_items_out) * 2)
     validated_superseded_rumors: List[str] = []
 
     if max_deletions > 0:
+        # 1) Deterministic exact canonical URL match between a new verified item and an old rumor
+        for v_url in verified_canon_urls:
+            for row in prior_rumors_by_url.get(v_url, []):
+                target_ref = str(row.get("id") or row.get("cluster_slug") or "")
+                if target_ref and target_ref not in validated_superseded_rumors:
+                    validated_superseded_rumors.append(target_ref)
+                    logger.info(
+                        "[Stage2-CodeGate] Deterministically graduating prior rumor '%s' via exact verified URL match (%s).",
+                        row.get("cluster_slug"),
+                        v_url,
+                    )
+                if len(validated_superseded_rumors) >= max_deletions:
+                    break
+            if len(validated_superseded_rumors) >= max_deletions:
+                break
+
+        # 2) Stage 2 semantic graduation slugs (strictly gated against prior rumor rows + company tags)
         for slug in validated.superseded_rumor_slugs:
             if len(validated_superseded_rumors) >= max_deletions:
                 break

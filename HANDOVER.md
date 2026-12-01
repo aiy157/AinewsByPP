@@ -41,12 +41,13 @@
    ├── Image Extraction: pipeline/ingestion/image_extractor.py (ฟรี 100%)
    │     • 3 ด่าน: RSS media -> <head> og:image (ผ่าน http_safety) -> NULL (ไม่ใส่รูป stock ปลอม)
    ├── Zero-Cost Pre-Dedup: pipeline/ingestion/deduplicator.py + supabase_client.py
-   │     • ดึง URL + หัวข้อ 7 วันล่าสุดจาก Supabase ตัดข่าวที่เคยลงแล้วออกก่อนส่ง AI (ไม่มีข่าวใหม่ = จบด้วย $0)
+   │     • อ่านบริบท `verified` 7 วัน + `rumor` 30 วันแบบแยกชุด URL (`PublishedDedupContext`)
+   │     • Asymmetric Pre-Dedup: ข่าว `verified` ไม่ถูกบล็อกโดย `rumor` เก่า (ให้ข่าวทางการเข้ามากลืน/ลบข่าวลือได้เสมอ) และตัด late rumor ที่ลิงก์ข่าว `verified` แล้วทิ้งฟรี
    ├── Stage 1: pipeline/ai_processor/stage1_haiku.py (claude-haiku-5-5 · Thinking: disabled)
    │     • Batch API (ลด 50%) + Prompt Caching + XML Sandbox (escape < / >) + Option 3B Timeout Fallback (20 นาที)
-   │     • แยก verified / rumor เด็ดขาด (<= 30 ชิ้น / 100k tokens ต่อ chunk) + Gate 1 URL/Image Whitelist
+   │     • แยก verified / rumor เด็ดขาด (<= 30 ชิ้น / 100k tokens ต่อ chunk) + Gate 1 Whitelist (รวมและคง `extra_source_urls` แบบ deterministic)
    ├── Stage 2: pipeline/ai_processor/stage2_opus.py (ค่าเริ่มต้น: claude-sonnet-5-5 · Adaptive Thinking: medium)
-   │     • Prompt v2.3.0 (max_tokens: 40000) + เทียบข่าวลือ/ข่าวจริง 3 ทาง + ลบข่าวลือเก่าด้วย superseded_rumor_slugs (ล็อก UUID)
+   │     • Prompt v2.3.0 (max_tokens: 40000) + เทียบข่าวลือ/ข่าวจริง 3 ทาง (ย้อนหลัง 30 วันสำหรับข่าวลือ) + ลบข่าวลือเก่าเมื่อมีข่าวทางการยืนยันทั้งแบบ semantic (`superseded_rumor_slugs`) และ exact canonical URL overlap (ล็อก UUID)
    │     • หัวข้อภาษาไทยปรับตามหมวด 3–5 หัวข้อ (ห้าม N/A filler) · ปี ค.ศ. เท่านั้น · ปลอด Markdown ดิบ + Gate 2
    └── DB Write: pipeline/db/supabase_client.py + pipeline/schemas.py
          • derive_ict_week_and_cycle() คำนวณ week_id & batch_type รายชิ้นจาก published_at เวลาไทย
@@ -69,58 +70,39 @@
 | **27 พ.ย. 2026** | `7c42478` | **Blind Security & UX Audit Remediation:** แก้ CI/CD Expression Injection (`CRIT-01`), เพิ่ม `urlSafety.ts` กัน `javascript:` XSS (`HIGH-01`), เพิ่ม `http_safety.py` กัน SSRF + 5MB cap (`HIGH-02`), เพิ่ม `security_hardening.sql` ปิด public read `pipeline_runs` (`HIGH-03`), เสริม Prompt Injection & UUID rumor delete (`HIGH-04`), JWT `role === 'anon'` guard, `vercel.json` CSP, แก้ Tailwind v3 RGB opacity channels, `ErrorBoundary`, `localStorage` safe wrapper, Focus Trap ใน Modal |
 | **27 พ.ย. 2026** | `3e51ee0`, `5d715e1`, `a0ebcb2` | **Black-Box QA ชุดที่ 1 (3 รอบ — ปิดครบ 18 + 9 + 2 ข้อ):**<br>- เจ้าของงานยืนยัน 3 กฎหลัก: (1) โหมดรายวันกรองตรงตาม `published_at` เวลาไทย 100%, (2) ใช้ **ปี ค.ศ. (`2026`)** ทั้งเว็บและเนื้อหา, (3) ลบ seed เก่า `2026-W47`<br>- เพิ่มโหลด 2 จังหวะ (24 ข่าวล่าสุด → โหลดคลังเบื้องหลัง) + `BroadsheetSkeleton` (โหลดเร็วขึ้นจาก 5.7 วิ → 1.3 วิ)<br>- เพิ่ม URL Routing + ปุ่ม Back + แชร์ลิงก์, ค้นหาหลายคำ AND ทั้งคลัง, แยกป้าย **`พรีปรินต์ ArXiv · ยังไม่ผ่าน Peer Review`** ครบ 100%, เพิ่มแผง **`อ่านต่อฉบับก่อนหน้า`** เมื่อวันล่าสุดมี < 3 ข่าว, ล้าง filler เก่าในบทความ, ปุ่มมือถือ 44px, เพิ่ม `npm test` (`qa-regression.mjs`) |
 | **1 ธ.ค. 2026** | `23845ed`, `b89d10e` | **Black-Box QA ชุดที่ 2 (`Qa_test01.md` 15 ข้อ → ตรวจซ้ำ `Qa_test02_regression.md`):**<br>- เจ้าของงานยืนยัน 2 กฎเพิ่ม: (1) **แสดงปุ่มแท็กบริษัทครบทุกค่ายเหมือนเดิม** แต่เพิ่มคอนทราสต์สถานะ `disabled` ให้อ่านชัดทั้ง Light/Dark Mode, (2) คง **ค้นหาทั้งคลังเป็นค่าเริ่มต้น** พร้อมสวิตช์ `[ทั้งคลัง \| ฉบับนี้]` ติดช่องค้นหาและเปลี่ยนป้าย Dropdown วันที่เป็น `ค้นหาทุกวัน (ทั้งคลัง)`<br>- แก้ `QA-CRIT-01` (คำนวณสัปดาห์/ช่วงวันจาก `published_at` เวลาไทยทั้ง Frontend และ `schemas.py`), `QA-CRIT-02` (`URL > localStorage`), สร้าง `EditorialSelect.tsx` แทน `<select>`, `ResizeObserver` ปุ่มเลื่อนแท็บทุกขนาดจอ, Mobile `ตัวกรอง` Drawer, การ์ด `<a href="?news=...">` รองรับ Middle-click, เพิ่ม `FooterInfoModal.tsx`, เพิ่ม `extra_source_urls` + batch URL dedup ใน Pipeline และอัปเดต `Project detail.md` + `README.md` |
+| **1 ธ.ค. 2026 (รอบ 3)** | *(รอบล่าสุด)* | **QA Verification รอบที่ 3 (`Qa_test03_final.md`) + เสริม Rumor Graduation & Backfill:**<br>- ปิด `QA-R3-MAJ-01`: สลับธีมแบบ Atomic 1-Frame (`useLayoutEffect` + `html.theme-switching` + ลบ `transition-all` บนการ์ด/ปุ่มเลื่อนแท็บและ `transition` บน `body`)<br>- ปิด `QA-R3-MIN-01`: ล็อก `shrink-0 whitespace-nowrap` ให้โลโก้ `AINEWS` และซ่อนคำ `"บันทึก"` ใต้ `375px` เพื่อให้จอ `360×800` ไม่ตัดตัว `S`<br>- ปิด `QA-R3-MIN-02`: แสดง `กำลังโหลด...` บนวัน/สัปดาห์ขอบตัดระหว่าง Hydrate, แสดง `tldr_th` เต็มบน Hero Card + ปรับ `truncateThaiAtWordBoundary`, แยกป้าย `บทความต้นทาง` vs `กระทู้คอมมูนิตี้` ใน `ReaderModal.tsx`<br>- แก้บั๊ก `stage1_haiku.py` ที่เคยตัด `extra_source_urls` ทิ้ง, ขยาย Rumor-to-Official Graduation เป็น 30 วัน + Asymmetric URL Pre-Dedup + Exact URL Graduation ใน `stage2_opus.py`, และเพิ่ม `pipeline/db/backfill_rumor_sources.py` |
 
 ---
 
 ## 4. สถานะปัจจุบันของช่วง "ทดสอบและแก้ไข" (Current QA Status & Pending Work)
 
-### 4.1 ผลตรวจล่าสุด (`Qa_test02_regression.md` — 1 ธ.ค. 2026 บน https://ainews-by-pp.vercel.app/)
-- **🔴 Critical:** `2/2 PASS` (`0 FAIL`)
-- **🟠 Major:** `7/7 PASS` (`0 FAIL`)
-- **🟡 Minor:** `4/6 PASS`, `2/6 PARTIAL` (`0 FAIL`)
-- **Dark/Light Mode Regression:** `1/1 PASS`
-- **Passive Hygiene:** `0 Console Errors` · `0 Failed Requests (50/50 OK)` · `0 Broken Images`
+### 4.1 ผลตรวจล่าสุด (`Qa_test03_final.md` — 1 ธ.ค. 2026 บน https://ainews-by-pp.vercel.app/)
+- **🟢 PASS แล้วบน Production:** `QA-MIN-06` (ลบข่าวซ้ำ 22 พ.ย. เหลือ 2 ข่าว, `W47` ตรง 100%), `QA-MAJ-01 Polish` (ปุ่มสัปดาห์ `1280×800`), Mobile `375×812` & `ก++`, Passive Hygiene (`0` Failed Requests / `0` Broken Images)
+- **🔧 แก้ไขในโค้ดรอบล่าสุด (รอ Push Deploy & ตรวจซ้ำ):** `QA-R3-MAJ-01` (Theme Transition Desync), `QA-R3-MIN-01` (โลโก้ `AINEWS` โดนตัดที่ `360×800`), `QA-R3-MIN-02` (ยอดบางส่วน `W48`, Hero Excerpt, และ `Rumor Radar` แยกลิงก์บทความต้นทาง + แก้บั๊ก `stage1_haiku.py`)
 
 ### 4.2 งานคงค้างและสิ่งที่ต้องทำต่อในช่วงทดสอบและแก้ไข (Actionable Backlog)
 
 #### A. งานฝั่งข้อมูลและ Operations ที่ต้องยืนยัน / ทำต่อ
-1. **ตรวจสอบการรัน `supabase/security_hardening.sql` บน Production DB:**
-   - ยืนยันกับเจ้าของงานว่ารันไฟล์ `supabase/security_hardening.sql` ใน **Supabase → SQL Editor** แล้วหรือยัง (ปิด public read บน `pipeline_runs`, revoke write `anon`, pin `search_path`, ตั้ง `statement_timeout = '3s'`)
-   - หลังรันแล้ว ควรทดสอบยิง `GET /rest/v1/pipeline_runs` ด้วย anon key เพื่อยืนยันว่าโดนปฏิเสธสิทธิ์จริง (เนื่องจาก `Qa_test02_regression.md` ตรวจเฉพาะ UI/UX ไม่ได้ตรวจ DB/API Security)
-2. **เคลียร์แถวข่าวซ้ำเก่า 1 แถวในฉบับ `22 พ.ย. 2026` (`QA-MIN-06`):**
-   - ข่าวเก่าวันที่ 22 พ.ย. 2026 มี 2 การ์ดเรื่องพลังงาน Anthropic ที่ชี้ไปกระทู้ HN เดียวกัน (`https://news.ycombinator.com/item?id=50597612`) ซึ่งเกิดก่อนที่เราเพิ่ม URL dedup ใน `supabase_client.py`
-   - SQL สำหรับตรวจสอบและลบแถวซ้ำใน Supabase SQL Editor (ถามยืนยันเจ้าของงานก่อนรัน):
-     ```sql
-     -- 1) ตรวจสอบก่อนลบ
-     SELECT id, cluster_slug, title_th, importance_score, published_at
-     FROM public.news_items
-     WHERE source_urls::text LIKE '%item?id=50597612%'
-     ORDER BY importance_score DESC, created_at ASC;
-
-     -- 2) ลบแถวซ้ำ (เก็บแถวที่คะแนนสูงกว่าไว้ 1 แถว)
-     DELETE FROM public.news_items
-     WHERE id IN (
-       SELECT id FROM (
-         SELECT id,
-                ROW_NUMBER() OVER (ORDER BY importance_score DESC, created_at ASC) AS rn
-         FROM public.news_items
-         WHERE source_urls::text LIKE '%item?id=50597612%'
-       ) t
-       WHERE rn > 1
-     );
+1. ~~**รัน `supabase/security_hardening.sql` บน Production DB:**~~ ✅ **เสร็จสมบูรณ์และยืนยันแล้ว (1 ธ.ค. 2026)** (`anon_can_read_runs = false`, `anon_can_write_news = false`, `search_path = ""`, `anon statement_timeout = 3s`)
+2. **รันสคริปต์ Backfill ลิงก์บทความต้นทาง & ตรวจข่าวลือที่ยืนยันแล้ว (`pipeline/db/backfill_rumor_sources.py`):**
+   - สคริปต์จะดึงลิงก์บทความต้นทางจาก HN Algolia API ให้แถว `status='rumor'` เก่า พร้อมตรวจว่าข่าวลือไหนซ้อนทับกับข่าว `verified` / ทางการที่มีอยู่แล้ว:
+     ```bash
+     # 1) พรีวิวก่อน (ฟรี ปลอดภัย ไม่แก้ DB)
+     .venv\Scripts\python -m pipeline.db.backfill_rumor_sources
+     # 2) อัปเดตลิงก์บทความต้นทางลง Supabase
+     .venv\Scripts\python -m pipeline.db.backfill_rumor_sources --apply
+     # 3) (ทางเลือก) ลบแถว rumor เก่าที่ URL ตรงกับข่าว verified ใน DB ด้วย
+     .venv\Scripts\python -m pipeline.db.backfill_rumor_sources --apply --prune-confirmed-rumors
      ```
 3. **ตรวจผลรัน Cron รอบถัดไป (04:15 น. ICT):**
-   - ตรวจ GitHub Actions Run ล่าสุดหลัง commit `23845ed` เพื่อยืนยัน 4 พฤติกรรมใหม่บนข้อมูลจริง:
+   - ตรวจ GitHub Actions Run ล่าสุดเพื่อยืนยัน 4 พฤติกรรมใหม่บนข้อมูลจริง:
      1. ข่าวใหม่ที่เผยแพร่วันอาทิตย์หรือวันพฤหัสบดี ถูกบันทึก `week_id` และ `batch_type` ตรงกับเวลาไทย 100% (`derive_ict_week_and_cycle`)
-     2. ข่าว `Rumor Radar` จาก Hacker News / Lobste.rs ที่ลิงก์บทความภายนอก แสดง **ทั้งลิงก์บทความต้นทาง และลิงก์กระทู้พูดคุย** ใน Modal (`extra_source_urls`)
-     3. ข่าวสื่อที่ขึ้นต้น `[ลือ]` / `[Rumor]` ถูกจัดเข้า `Rumor Radar` อัตโนมัติ ไม่ขึ้นเป็นข่าวหลัก
+     2. ข่าว `Rumor Radar` จาก Hacker News / Lobste.rs ที่ลิงก์บทความภายนอก แสดง **ทั้ง `บทความต้นทาง` และ `กระทู้คอมมูนิตี้`** ใน Modal (ผ่าน `stage1_haiku.py` + `stage2_opus.py` ที่แก้แล้ว)
+     3. เมื่อข่าวลือ (ย้อนหลังสูงสุด 30 วัน) ได้รับการยืนยันหรือเปิดตัวทางการจาก Official ระบบลบข่าวลือเก่าและแสดงเฉพาะข่าวจริงจากทางการอัตโนมัติ
      4. บทความใหม่ในหมวด `policy_rules` / `partnerships_deals` / `benchmarks_testing` ใช้หัวข้อตรงหมวด 3–5 ข้อและไม่มีประโยค filler *"ไม่ใช่การเปิดตัวสินค้า..."*
 
-#### B. งานขัดเกลา UI/UX (Optional Polish จาก `Qa_test02_regression.md` — รอเจ้าของงานยืนยันก่อนแก้)
-1. **`QA-MAJ-01 Polish` (ป้าย Dropdown สัปดาห์ตอนปิดเมนู):** ปัจจุบัน `สัปดาห์ 49 · 30 พ.ย.–6 ธ.ค. 2026 (ล่าสุด · 15 ข่าว)` โดนย่อเหลือ `(ล่...` บน Desktop `1280px` → พิจารณาย่อเป็น `W49 · 30 พ.ย.–6 ธ.ค. (15 ข่าว)` ใน `FilterBar.tsx` / `editorialUtils.ts` ให้เห็นจำนวนข่าวโดยไม่ต้องกดเปิดเมนู
-2. **`QA-MAJ-07 Polish` (ช่องไฟ Header บนจอเล็กมาก `<= 360px`):** ที่ `375px` ตัว `S` ใน `AINEWS` อยู่ชิดขอบปุ่ม `บันทึก (0)` เล็กน้อย → พิจารณาปรับขนาดตัวอักษร/padding บน `Header.tsx` ให้รองรับ `360px` โปร่งขึ้น
-3. **`QA-MIN-05 PARTIAL` (บทสรุปย่อบนการ์ดจบประโยคสมบูรณ์):** Hero Card และการ์ด Rumor บางใบยังตัดคำค้างท้ายบรรทัด เช่น `...ในบัญชี TechCrunch...` หรือ `...Search, Maps และ...` → พิจารณาปรับความยาว/ตัวตัดคำใน `editorialUtils.ts` (`truncateThaiAtWordBoundary`) หรือเพิ่มฟิลด์ `short_summary` ฝั่ง Pipeline ให้จบประโยคสมบูรณ์ใน 2–3 บรรทัด
-4. **`QA-MIN-06 Polish` (คำอธิบายศัพท์เทคนิควิจัย):** ใน `prompts.py` เพิ่มแนวทางให้แทรกคำอธิบายไทยสั้นๆ สำหรับศัพท์วิจัยยากๆ แล้ว (เช่น `Indirect Prompt Injection`) — รอสังเกตคุณภาพจากรอบรันถัดไปว่าผู้อ่านทั่วไปเข้าใจง่ายขึ้นหรือต้องปรับ Prompt เพิ่มเติม
+#### B. งานขัดเกลา UI/UX ที่ยังติดตามผลหลัง Deploy
+1. **`QA-MIN-06 Polish` (คำอธิบายศัพท์เทคนิควิจัย):** ใน `prompts.py` เพิ่มแนวทางให้แทรกคำอธิบายไทยสั้นๆ สำหรับศัพท์วิจัยยากๆ แล้ว (เช่น `Indirect Prompt Injection`) — รอสังเกตคุณภาพจากรอบรันถัดไปว่าผู้อ่านทั่วไปเข้าใจง่ายขึ้นหรือต้องปรับ Prompt เพิ่มเติม
 
 #### C. ข้อเสนอแนะการทดสอบรอบต่อไป (Next QA Pass)
 - ทดสอบ **Security / RLS Verification** บน Production (ยืนยัน `pipeline_runs` ปิดสิทธิ์ `anon`, ทดลองยิง `INSERT/UPDATE/DELETE` ด้วย anon key ต้องถูกบล็อก, ตรวจ CSP/HSTS headers บน `ainews-by-pp.vercel.app`)
@@ -166,7 +148,7 @@
 | **Frontend Security & Tests** | `frontend/vercel.json`, `frontend/public/_headers`, `frontend/scripts/qa-regression.mjs` (`npm test`) |
 | **Backend Pipeline** | `pipeline/main.py`, `config.py`, `sources.py`, `schemas.py`, `prompts.py` |
 | **Ingestion & Safety** | `pipeline/ingestion/http_safety.py`, `rss_fetcher.py`, `community_rumor_fetcher.py`, `reddit_fetcher.py`, `image_extractor.py`, `deduplicator.py` |
-| **AI & Database** | `pipeline/ai_processor/batch_client.py`, `stage1_haiku.py`, `stage2_opus.py`, `pipeline/db/supabase_client.py`, `check_connection.py` |
+| **AI & Database** | `pipeline/ai_processor/batch_client.py`, `stage1_haiku.py`, `stage2_opus.py`, `pipeline/db/supabase_client.py`, `backfill_rumor_sources.py`, `check_connection.py` |
 | **Database & CI/CD** | `supabase/schema.sql`, `supabase/security_hardening.sql`, `.github/workflows/daily_news_pipeline.yml`, `.env.example` |
 | **Project Docs** | `Project detail.md`, `README.md`, `HANDOVER.md` |
 

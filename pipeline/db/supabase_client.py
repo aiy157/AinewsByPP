@@ -6,6 +6,7 @@ Uses SUPABASE_SERVICE_ROLE_KEY (bypasses RLS for server-side writes while Fronte
 from __future__ import annotations
 
 import logging
+from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
 from typing import Any, Dict, List, Optional, Set, Tuple
 
@@ -17,6 +18,19 @@ from pipeline.schemas import BatchType, Stage2NewsItem, to_supabase_row
 logger = logging.getLogger(__name__)
 
 
+@dataclass
+class PublishedDedupContext:
+    """Published DB context separating verified vs rumor URLs and loading 30-day active rumors."""
+
+    topics: List[Dict[str, Any]] = field(default_factory=list)
+    verified_urls: Set[str] = field(default_factory=set)
+    rumor_urls: Set[str] = field(default_factory=set)
+
+    @property
+    def all_urls(self) -> Set[str]:
+        return self.verified_urls | self.rumor_urls
+
+
 class AinewsSupabaseClient:
     def __init__(self, url: str, service_role_key: str) -> None:
         if not url or not service_role_key or "your-project-id" in url:
@@ -26,62 +40,110 @@ class AinewsSupabaseClient:
             )
         self.client: Client = create_client(url, service_role_key)
 
+    def fetch_published_dedup_context(
+        self,
+        days: int = 7,
+        rumor_days: int = 30,
+        limit: int = 120,
+        rumor_limit: int = 60,
+    ) -> PublishedDedupContext:
+        """
+        Fetches recently published items for daily anti-duplication & official rumor graduation:
+          1. Recent 'verified' stories from the past `days` (default 7d) -> populates `verified_urls`.
+          2. Active 'rumor' stories from the past `rumor_days` (default 30d) -> populates `rumor_urls`
+             and passes older rumors to Stage 2 so official launches arriving 2-4 weeks later
+             still automatically graduate & remove the stale rumor.
+        Keeps verified_urls and rumor_urls separate so a prior rumor NEVER blocks a later
+        verified/official announcement from entering the pipeline.
+        """
+        ctx = PublishedDedupContext()
+        verified_cutoff_iso = (datetime.now(timezone.utc) - timedelta(days=days)).isoformat()
+        rumor_cutoff_iso = (datetime.now(timezone.utc) - timedelta(days=max(days, rumor_days))).isoformat()
+        select_cols = (
+            "id, week_id, batch_type, cluster_slug, status, company_tags, "
+            "title_th, tldr_th, source_urls, published_at"
+        )
+        seen_ids: Set[str] = set()
+
+        def _ingest_rows(rows: List[Dict[str, Any]]) -> None:
+            for row in rows:
+                row_id = str(row.get("id") or "")
+                if row_id and row_id in seen_ids:
+                    continue
+                if row_id:
+                    seen_ids.add(row_id)
+
+                row_status = "rumor" if row.get("status") == "rumor" else "verified"
+                row_canon_urls: List[str] = []
+                for src in row.get("source_urls") or []:
+                    raw_url = src.get("url") if isinstance(src, dict) else None
+                    if raw_url:
+                        canon = canonicalize_url(str(raw_url))
+                        row_canon_urls.append(canon)
+                        if row_status == "verified":
+                            ctx.verified_urls.add(canon)
+                        else:
+                            ctx.rumor_urls.add(canon)
+
+                ctx.topics.append(
+                    {
+                        "id": row_id,
+                        "week_id": row.get("week_id", ""),
+                        "batch_type": row.get("batch_type", ""),
+                        "cluster_slug": row.get("cluster_slug", ""),
+                        "status": row_status,
+                        "company_tags": row.get("company_tags") or [],
+                        "title_th": row.get("title_th", ""),
+                        "tldr_th": row.get("tldr_th", ""),
+                        "canonical_urls": row_canon_urls,
+                    }
+                )
+
+        try:
+            v_resp = (
+                self.client.table("news_items")
+                .select(select_cols)
+                .eq("status", "verified")
+                .gte("published_at", verified_cutoff_iso)
+                .order("published_at", desc=True)
+                .limit(limit)
+                .execute()
+            )
+            _ingest_rows(v_resp.data or [])
+
+            r_resp = (
+                self.client.table("news_items")
+                .select(select_cols)
+                .eq("status", "rumor")
+                .gte("published_at", rumor_cutoff_iso)
+                .order("published_at", desc=True)
+                .limit(rumor_limit)
+                .execute()
+            )
+            _ingest_rows(r_resp.data or [])
+
+            logger.info(
+                "Loaded dedup context: %d verified (%dd, %d URLs) + %d active rumors (%dd, %d URLs).",
+                sum(1 for t in ctx.topics if t["status"] == "verified"),
+                days,
+                len(ctx.verified_urls),
+                sum(1 for t in ctx.topics if t["status"] == "rumor"),
+                max(days, rumor_days),
+                len(ctx.rumor_urls),
+            )
+            return ctx
+        except Exception as exc:
+            logger.warning("Could not fetch published dedup context: %s", exc)
+            return PublishedDedupContext()
+
     def fetch_recent_published_context(
         self,
         days: int = 7,
         limit: int = 120,
     ) -> Tuple[List[Dict[str, Any]], Set[str]]:
-        """
-        Fetches recently published items (both 'verified' and 'rumor') from the past `days`
-        so the daily pipeline can:
-          1. Pre-drop already-published source URLs BEFORE calling Stage 1 (zero AI cost).
-          2. Pass recent verified & rumor summaries to Stage 2 for cross-day dedup and
-             3-way Rumor-vs-Verified deconfliction (graduating confirmed rumors to verified).
-        """
-        cutoff_iso = (datetime.now(timezone.utc) - timedelta(days=days)).isoformat()
-        try:
-            resp = (
-                self.client.table("news_items")
-                .select("id, week_id, batch_type, cluster_slug, status, company_tags, title_th, tldr_th, source_urls, published_at")
-                .gte("published_at", cutoff_iso)
-                .order("published_at", desc=True)
-                .limit(limit)
-                .execute()
-            )
-            rows = resp.data or []
-            published_urls: Set[str] = set()
-            topics: List[Dict[str, Any]] = []
-
-            for row in rows:
-                topics.append(
-                    {
-                        "id": row.get("id", ""),
-                        "week_id": row.get("week_id", ""),
-                        "batch_type": row.get("batch_type", ""),
-                        "cluster_slug": row.get("cluster_slug", ""),
-                        "status": row.get("status", "verified"),
-                        "company_tags": row.get("company_tags") or [],
-                        "title_th": row.get("title_th", ""),
-                        "tldr_th": row.get("tldr_th", ""),
-                    }
-                )
-                for src in row.get("source_urls") or []:
-                    raw_url = src.get("url") if isinstance(src, dict) else None
-                    if raw_url:
-                        published_urls.add(canonicalize_url(str(raw_url)))
-
-            logger.info(
-                "Loaded %d recent published topics (%d verified, %d rumor) and %d canonical URLs (last %dd) from Supabase.",
-                len(topics),
-                sum(1 for t in topics if t["status"] == "verified"),
-                sum(1 for t in topics if t["status"] == "rumor"),
-                len(published_urls),
-                days,
-            )
-            return topics, published_urls
-        except Exception as exc:
-            logger.warning("Could not fetch recent published context: %s", exc)
-            return [], set()
+        """Backward-compatible wrapper returning (topics, all_published_urls)."""
+        ctx = self.fetch_published_dedup_context(days=days, rumor_days=30, limit=limit)
+        return ctx.topics, ctx.all_urls
 
     def delete_superseded_rumors(
         self,

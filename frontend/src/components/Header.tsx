@@ -137,13 +137,13 @@ export const Header: React.FC<HeaderProps> = ({
 
       {/* Compact Sticky Publication Masthead */}
       <header className="sticky top-0 z-30 bg-canvas/95 backdrop-blur-md border-b border-rule">
-        <div className="max-w-7xl mx-auto px-3 sm:px-6 lg:px-8 h-14 sm:h-16 flex items-center justify-between gap-3 sm:gap-4">
-          {/* Clickable Brand Mark & Wordmark (resets cleanly to / latest edition) */}
+        <div className="max-w-7xl mx-auto px-2.5 sm:px-6 lg:px-8 h-14 sm:h-16 flex items-center justify-between gap-1.5 sm:gap-4">
+          {/* Clickable Brand Mark & Wordmark (resets cleanly to / latest edition; shrink-0 prevents 360px clipping) */}
           <button
             type="button"
             onClick={onGoHome}
             aria-label="กลับหน้าแรก AINEWS"
-            className="flex items-center gap-2 sm:gap-3 min-w-0 text-left group focus:outline-none focus-visible:ring-2 focus-visible:ring-editorial rounded-md min-h-[44px]"
+            className="flex items-center gap-1.5 sm:gap-3 shrink-0 md:shrink md:min-w-0 text-left group focus:outline-none focus-visible:ring-2 focus-visible:ring-editorial rounded-md min-h-[44px]"
           >
             <img
               src="/ainews-logo.jpg"
@@ -152,8 +152,8 @@ export const Header: React.FC<HeaderProps> = ({
               height={34}
               className="w-7 h-7 sm:w-[34px] sm:h-[34px] rounded-md object-cover border border-rule shadow-sm shrink-0 select-none"
             />
-            <div className="flex items-baseline gap-3 min-w-0">
-              <h1 className="font-masthead text-[17px] sm:text-[28px] font-bold tracking-tight text-ink-primary group-hover:text-editorial transition-colors leading-none select-none">
+            <div className="flex items-baseline gap-3 shrink-0 md:shrink md:min-w-0">
+              <h1 className="font-masthead text-[17px] sm:text-[28px] font-bold tracking-tight text-ink-primary group-hover:text-editorial transition-colors leading-none select-none whitespace-nowrap shrink-0">
                 AINEWS
               </h1>
               <span className="hidden md:inline text-xs text-ink-muted border-l border-rule-strong pl-3 truncate">
@@ -163,7 +163,7 @@ export const Header: React.FC<HeaderProps> = ({
           </button>
 
           {/* Quiet Fixed-Format Utility Controls (generous spacing + 44px touch targets on mobile) */}
-          <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
+          <div className="flex items-center gap-1 sm:gap-2 shrink-0">
             {/* Saved Bookmarks Toggle */}
             <button
               type="button"
@@ -171,7 +171,7 @@ export const Header: React.FC<HeaderProps> = ({
               aria-pressed={showOnlyBookmarked}
               aria-label={`แสดงข่าวที่บันทึกไว้ (${bookmarkedCount} ข่าว)`}
               title="แสดงข่าวที่บันทึกไว้ทั้งหมด (ข้ามวัน/สัปดาห์)"
-              className={`inline-flex items-center gap-1 sm:gap-1.5 h-11 sm:h-8 px-2 sm:px-2.5 rounded-md text-xs font-medium border transition-colors ${
+              className={`inline-flex items-center justify-center gap-1 sm:gap-1.5 min-w-[44px] sm:min-w-0 h-11 sm:h-8 px-2 sm:px-2.5 rounded-md text-xs font-medium border transition-colors ${
                 showOnlyBookmarked
                   ? 'bg-editorial text-white border-editorial dark:text-slate-950'
                   : 'bg-surface border-rule text-ink-secondary hover:border-rule-strong hover:text-ink-primary'
@@ -182,7 +182,9 @@ export const Header: React.FC<HeaderProps> = ({
                   showOnlyBookmarked ? 'fill-current' : ''
                 }`}
               />
-              <span className="sm:hidden text-[11px]">บันทึก</span>
+              <span className="hidden min-[375px]:inline sm:hidden text-[11px]">
+                บันทึก
+              </span>
               <span className="hidden sm:inline">ที่บันทึกไว้</span>
               <span className="tabular-nums opacity-85">({bookmarkedCount})</span>
             </button>

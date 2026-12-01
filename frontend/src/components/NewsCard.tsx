@@ -60,8 +60,8 @@ const TEASER_SCALE: Record<FontScale, string> = {
 };
 
 const FEATURED_CLAMP: Record<FontScale, string> = {
-  normal: 'line-clamp-3',
-  large: 'line-clamp-4',
+  normal: 'line-clamp-none',
+  large: 'line-clamp-none',
   xlarge: 'line-clamp-none',
 };
 
@@ -101,13 +101,11 @@ export const NewsCard: React.FC<NewsCardProps> = ({
       : VERIFIED_CATEGORIES[0].titleTh;
 
   const teaserText = item.tldr_th || item.summary_bullets[0] || '';
+  // Hero Card displays the complete curated 2-sentence TL;DR without awkward mid-sentence chopping
   const featuredTeaser =
-    fontScale === 'xlarge'
+    fontScale === 'xlarge' || teaserText.length <= 420
       ? teaserText
-      : truncateThaiAtWordBoundary(
-          teaserText,
-          fontScale === 'large' ? 255 : 190
-        );
+      : truncateThaiAtWordBoundary(teaserText, 380);
   const compactTeaser =
     fontScale === 'xlarge'
       ? teaserText
@@ -187,7 +185,7 @@ export const NewsCard: React.FC<NewsCardProps> = ({
   // =========================================================================
   if (featured && !isRumor) {
     return (
-      <article className="group relative rounded-lg text-left bg-surface border border-rule border-t-2 border-t-editorial hover:border-rule-strong hover:shadow-sm transition-all duration-150 focus-within:ring-2 focus-within:ring-editorial/50 p-5 sm:p-7">
+      <article className="group relative rounded-lg text-left bg-surface border border-rule border-t-2 border-t-editorial hover:border-rule-strong hover:shadow-sm transition-[border-color,box-shadow] duration-150 focus-within:ring-2 focus-within:ring-editorial/50 p-5 sm:p-7">
         <div
           className={`grid grid-cols-1 gap-6 items-center ${
             hasVisibleImage ? 'md:grid-cols-12' : ''
@@ -367,7 +365,7 @@ export const NewsCard: React.FC<NewsCardProps> = ({
   // =========================================================================
   return (
     <article
-      className={`group relative flex flex-col justify-between rounded-lg overflow-hidden text-left transition-all duration-150 focus-within:ring-2 focus-within:ring-editorial/50 ${
+      className={`group relative flex flex-col justify-between rounded-lg overflow-hidden text-left transition-[border-color,box-shadow] duration-150 focus-within:ring-2 focus-within:ring-editorial/50 ${
         isRumor
           ? 'bg-rumor-surface border border-dashed border-rumor-border hover:border-rumor'
           : 'bg-surface border border-rule hover:border-rule-strong hover:shadow-sm'

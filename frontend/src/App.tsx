@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
   ArrowRight,
@@ -76,14 +76,30 @@ export const App: React.FC = () => {
     return parseUrlState(window.location.search, fallbackMode);
   }, []);
 
-  // 1. Theme State: Archival Paper Light default, safe storage access
+  // 1. Theme State: Archival Paper Light default, atomic 1-frame switch (zero transition desync)
   const [isDark, setIsDark] = useState<boolean>(() => {
     const saved = safeGetStorage('ainews_theme_v2');
     return saved ? saved === 'dark' : false;
   });
 
-  useEffect(() => {
+  const themeRafRef = useRef<{ raf1: number | null; raf2: number | null }>({
+    raf1: null,
+    raf2: null,
+  });
+
+  useLayoutEffect(() => {
     const root = document.documentElement;
+    if (themeRafRef.current.raf1 !== null) {
+      window.cancelAnimationFrame(themeRafRef.current.raf1);
+      themeRafRef.current.raf1 = null;
+    }
+    if (themeRafRef.current.raf2 !== null) {
+      window.cancelAnimationFrame(themeRafRef.current.raf2);
+      themeRafRef.current.raf2 = null;
+    }
+
+    // Suppress all CSS color/background transitions for the toggle frame so every surface & text flips atomically
+    root.classList.add('theme-switching');
     if (isDark) {
       root.classList.add('dark');
       safeSetStorage('ainews_theme_v2', 'dark');
@@ -91,6 +107,29 @@ export const App: React.FC = () => {
       root.classList.remove('dark');
       safeSetStorage('ainews_theme_v2', 'light');
     }
+
+    // Force synchronous style recalc while transitions are disabled so new CSS custom properties commit immediately
+    void window.getComputedStyle(root).color;
+    void root.offsetHeight;
+
+    themeRafRef.current.raf1 = window.requestAnimationFrame(() => {
+      themeRafRef.current.raf1 = null;
+      themeRafRef.current.raf2 = window.requestAnimationFrame(() => {
+        themeRafRef.current.raf2 = null;
+        root.classList.remove('theme-switching');
+      });
+    });
+
+    return () => {
+      if (themeRafRef.current.raf1 !== null) {
+        window.cancelAnimationFrame(themeRafRef.current.raf1);
+        themeRafRef.current.raf1 = null;
+      }
+      if (themeRafRef.current.raf2 !== null) {
+        window.cancelAnimationFrame(themeRafRef.current.raf2);
+        themeRafRef.current.raf2 = null;
+      }
+    };
   }, [isDark]);
 
   // 2. Reading Preferences & Bookmarks

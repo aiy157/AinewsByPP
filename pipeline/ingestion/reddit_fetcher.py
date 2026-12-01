@@ -16,12 +16,14 @@ import re
 import time
 from datetime import datetime
 from typing import Any, Dict, List, Optional, Tuple
+from urllib.parse import urlparse
 
 import httpx
 
 from pipeline.config import ICT_TZ, UTC_TZ, PipelineConfig
+from pipeline.ingestion.http_safety import validate_public_http_url
 from pipeline.ingestion.image_extractor import extract_image_from_reddit_post
-from pipeline.schemas import RawScrapedItem
+from pipeline.schemas import RawScrapedItem, SourceUrlItem
 from pipeline.sources import RUMOR_FLAIR_KEYWORDS, RUMOR_SUBREDDITS
 
 logger = logging.getLogger(__name__)
@@ -151,8 +153,22 @@ def _fetch_subreddit_rumors(
             external_dest = str(post.get("url_overridden_by_dest") or "").strip()
 
             body_parts = [selftext] if selftext else []
-            if external_dest and external_dest != reddit_url:
+            extra_links: List[SourceUrlItem] = []
+            if (
+                external_dest
+                and external_dest != reddit_url
+                and validate_public_http_url(external_dest, resolve_dns=False)
+            ):
+                ext_host = (urlparse(external_dest).hostname or "").lower().replace("www.", "")
                 body_parts.append(f"Linked reference in thread: {external_dest}")
+                if ext_host and not ext_host.endswith("reddit.com") and not ext_host.endswith("redd.it"):
+                    extra_links.append(
+                        SourceUrlItem(
+                            title=f"บทความต้นทาง ({ext_host})",
+                            url=external_dest,
+                            is_official=False,
+                        )
+                    )
             raw_content = " | ".join(body_parts) if body_parts else title
 
             image_url = extract_image_from_reddit_post(post)
@@ -173,6 +189,7 @@ def _fetch_subreddit_rumors(
                 published_at_ict=published_ict.isoformat(),
                 raw_content=raw_content,
                 engagement_hint=f"score={score}, comments={num_comments}, flair={flair}",
+                extra_source_urls=extra_links,
             )
             engagement_rank = score + (num_comments * 2)
             matched.append((engagement_rank, item))
