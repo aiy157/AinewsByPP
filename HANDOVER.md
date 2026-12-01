@@ -1,0 +1,204 @@
+# เอกสารส่งต่องานโปรเจกต์ AINEWS (`HANDOVER.md`)
+
+> **วันที่จัดทำเอกสาร:** 1 ธันวาคม 2026  
+> **สถานะโปรเจกต์ปัจจุบัน:** **อยู่ในช่วงทดสอบและแก้ไข (Testing, QA & Fixing Phase)** — ระบบทั้งหมดขึ้น Production จริงและทำงานอัตโนมัติรายวันแล้ว ผ่าน Black-Box QA ครบทุกจุด Critical (2/2) และ Major (7/7) ในรอบล่าสุด (`0 FAIL`, `0 Console Error`, `0 HTTP 4xx/5xx`) เหลือเพียงงานตรวจสอบ/ขัดเกลารอบเก็บตก (Optional Polish + ตรวจผล Pipeline รอบใหม่ + ยืนยัน SQL ฝั่ง DB)  
+> **Production URL:** https://ainews-by-pp.vercel.app  
+> **GitHub Repository:** https://github.com/aiy157/AinewsByPP (branch `main`)
+
+---
+
+## 1. กฎเหล็กและข้อห้ามของเจ้าของโปรเจกต์ (Mandatory Rules — อ่านก่อนแตะโค้ด!)
+
+ผู้รับช่วงต่อ (ทั้งนักพัฒนาและ AI Agent) **ต้องปฏิบัติตามกฎต่อไปนี้อย่างเคร่งครัดทุกครั้ง:**
+
+1. **ห้ามแตะ / ห้ามดู / ห้ามอ่าน / ห้ามแก้ไขไฟล์ `.env` เด็ดขาด** — ห้ามเปิดดู `grep` `cat` `type` หรือเขียนทับไฟล์ `.env` ทุกกรณี และห้ามนำ Secret/API Key/Token ใส่ในโค้ด เอกสาร หรือ Git Commit
+2. **ห้ามลบหรือแก้ไขโฟลเดอร์ `.agents/skills/`** — มี Agent Skills ที่เจ้าของงานติดตั้งไว้ใช้งาน (`frontend-design-direction` และ `agent-architecture-audit`) ต้องเก็บไว้คงเดิมเสมอ
+3. **ห้ามตัดสินใจเองเรื่อง Product / UX / Scope** — หากมีทางเลือกที่มีผลต่อหน้าตา การทำงาน พฤติกรรมผู้ใช้ หรือการลบข้อมูลจริง ให้เสนอตัวเลือกพร้อมคำแนะนำแล้ว **ถามยืนยันจากเจ้าของงานก่อนลงมือแก้ทุกครั้ง**
+4. **ห้ามรัน Pipeline Production (`python -m pipeline.main`) โดยไม่ได้รับอนุญาต** — เพราะมีการเรียก Anthropic API ที่เสียค่าใช้จ่ายจริง ให้ใช้ `--dry-run` (ฟรี `$0`) หรือชุด Unit Test แทน ยกเว้นเจ้าของงานสั่งให้รันจริง
+5. **สภาพแวดล้อมเครื่องพัฒนา (Windows):**
+   - ใช้ `cmd /c` สำหรับคำสั่ง Terminal และหลีกเลี่ยง Interactive Prompts
+   - Python ใช้ Virtual Environment ที่ `c:\dev\Ainews\.venv\Scripts\python.exe`
+   - Frontend อยู่ที่ `c:\dev\Ainews\frontend` (Node/npm/Vite)
+
+---
+
+## 2. ภาพรวมโปรเจกต์และสถาปัตยกรรมปัจจุบัน
+
+**AINEWS** คือเว็บวารสารวิเคราะห์และสรุปข่าววงการ AI ภาษาไทยรายวันอัตโนมัติ แบ่งระบบเป็น 3 ชั้น:
+
+```text
+[cron-job.org] ทุกวัน 04:15 น. (Asia/Bangkok)
+   │  HTTP POST -> GitHub REST API workflow_dispatch
+   ▼
+[GitHub Actions] .github/workflows/daily_news_pipeline.yml
+   ├── Pipe 1: pipeline/ingestion/rss_fetcher.py
+   │     • 15 RSS Feeds (บล็อกทางการค่ายหลัก + ArXiv cs.AI/CL/LG + TechCrunch/The Verge/Blognone)
+   │     • Cap 125 ชิ้น · Lookback 28 ชม. · ผ่าน SSRF Guard (http_safety.py, 5 MB cap, allowed_link_domains)
+   │     • พาดหัวสื่อที่ไม่เป็นทางการซึ่งขึ้นต้น [ลือ]/[Rumor]/Leak: ถูกคัดเข้า status='rumor' อัตโนมัติ
+   ├── Pipe 2: pipeline/ingestion/community_rumor_fetcher.py
+   │     • Hacker News Official Algolia API + Lobste.rs AI Feed (+ Optional Reddit OAuth2)
+   │     • Cap 25 ชิ้น · แนบลิงก์บทความต้นทางใน extra_source_urls คู่กับกระทู้พูดคุย
+   ├── Image Extraction: pipeline/ingestion/image_extractor.py (ฟรี 100%)
+   │     • 3 ด่าน: RSS media -> <head> og:image (ผ่าน http_safety) -> NULL (ไม่ใส่รูป stock ปลอม)
+   ├── Zero-Cost Pre-Dedup: pipeline/ingestion/deduplicator.py + supabase_client.py
+   │     • ดึง URL + หัวข้อ 7 วันล่าสุดจาก Supabase ตัดข่าวที่เคยลงแล้วออกก่อนส่ง AI (ไม่มีข่าวใหม่ = จบด้วย $0)
+   ├── Stage 1: pipeline/ai_processor/stage1_haiku.py (claude-haiku-5-5 · Thinking: disabled)
+   │     • Batch API (ลด 50%) + Prompt Caching + XML Sandbox (escape < / >) + Option 3B Timeout Fallback (20 นาที)
+   │     • แยก verified / rumor เด็ดขาด (<= 30 ชิ้น / 100k tokens ต่อ chunk) + Gate 1 URL/Image Whitelist
+   ├── Stage 2: pipeline/ai_processor/stage2_opus.py (ค่าเริ่มต้น: claude-sonnet-5-5 · Adaptive Thinking: medium)
+   │     • Prompt v2.3.0 (max_tokens: 40000) + เทียบข่าวลือ/ข่าวจริง 3 ทาง + ลบข่าวลือเก่าด้วย superseded_rumor_slugs (ล็อก UUID)
+   │     • หัวข้อภาษาไทยปรับตามหมวด 3–5 หัวข้อ (ห้าม N/A filler) · ปี ค.ศ. เท่านั้น · ปลอด Markdown ดิบ + Gate 2
+   └── DB Write: pipeline/db/supabase_client.py + pipeline/schemas.py
+         • derive_ict_week_and_cycle() คำนวณ week_id & batch_type รายชิ้นจาก published_at เวลาไทย
+         • กัน URL ซ้ำใน Batch เดียวกัน + Upsert idempotent ลง public.news_items + บันทึก public.pipeline_runs
+   ▼
+[Supabase PostgreSQL 15+] (public.news_items Read-Only ผ่าน RLS + public.pipeline_runs Backend Only)
+   ▼
+[Vercel Frontend] frontend/ (React 18 + TypeScript + Vite + Tailwind CSS · Auto-Deploy จาก branch main)
+```
+
+---
+
+## 3. ประวัติการพัฒนาและตัดสินใจสำคัญตั้งแต่เริ่มต้น (12 พ.ย. – 1 ธ.ค. 2026)
+
+| ช่วงเวลา | Commit หลัก | สิ่งที่ทำและการตัดสินใจสำคัญของเจ้าของงาน |
+| :--- | :--- | :--- |
+| **12–18 พ.ย. 2026** | `636b964` | ออกแบบสถาปัตยกรรม Full-Stack, ยึดเวลาไทย `UTC+7`, ติดตั้ง Agent Skills (`frontend-design-direction`, `agent-architecture-audit`), ตัดสินใจ UI: การ์ดเล็กหน้าแรกคลิกเปิด `ReaderModal`, แบ่งแท็บหมวด, สลับ Light/Dark Mode, เรียง `importance_score`, โหมด `--dry-run` |
+| **24 พ.ย. 2026** | `e1eeece` – `f255ce6` | รื้อหน้าเว็บเป็น International Broadsheet (Archival Paper / Graphite), เพิ่มดึงภาพปก 3 ด่าน, วาง Prompt Caching + XML Sandbox + Audit Gates, รองรับ Claude 5.5 Adaptive Thinking (`max_tokens: 40000`), เปลี่ยนมาอัปเดต **รายวันด้วย `claude-sonnet-5-5`** (~`$4–$6/เดือน`) + URL Pre-Dedup + เทียบข่าวลือ/ข่าวจริง 3 ทาง (`superseded_rumor_slugs`) |
+| **25–26 พ.ย. 2026** | `2bca620` – `5b0026f` | อัปเกรด Prompt Ultra-Deep v2.2; ย้ายจาก GitHub native cron (ดีเลย์ ~7 ชม.) ไปใช้ **`cron-job.org` 04:15 น. ICT** ยิง `workflow_dispatch`; เพิ่ม **ระบบ 2 โหมด รายวัน / รายสัปดาห์**; สร้าง Brand Logo (`ainews-logo.jpg`) + SVG Favicon + OpenGraph |
+| **27 พ.ย. 2026** | `7c42478` | **Blind Security & UX Audit Remediation:** แก้ CI/CD Expression Injection (`CRIT-01`), เพิ่ม `urlSafety.ts` กัน `javascript:` XSS (`HIGH-01`), เพิ่ม `http_safety.py` กัน SSRF + 5MB cap (`HIGH-02`), เพิ่ม `security_hardening.sql` ปิด public read `pipeline_runs` (`HIGH-03`), เสริม Prompt Injection & UUID rumor delete (`HIGH-04`), JWT `role === 'anon'` guard, `vercel.json` CSP, แก้ Tailwind v3 RGB opacity channels, `ErrorBoundary`, `localStorage` safe wrapper, Focus Trap ใน Modal |
+| **27 พ.ย. 2026** | `3e51ee0`, `5d715e1`, `a0ebcb2` | **Black-Box QA ชุดที่ 1 (3 รอบ — ปิดครบ 18 + 9 + 2 ข้อ):**<br>- เจ้าของงานยืนยัน 3 กฎหลัก: (1) โหมดรายวันกรองตรงตาม `published_at` เวลาไทย 100%, (2) ใช้ **ปี ค.ศ. (`2026`)** ทั้งเว็บและเนื้อหา, (3) ลบ seed เก่า `2026-W47`<br>- เพิ่มโหลด 2 จังหวะ (24 ข่าวล่าสุด → โหลดคลังเบื้องหลัง) + `BroadsheetSkeleton` (โหลดเร็วขึ้นจาก 5.7 วิ → 1.3 วิ)<br>- เพิ่ม URL Routing + ปุ่ม Back + แชร์ลิงก์, ค้นหาหลายคำ AND ทั้งคลัง, แยกป้าย **`พรีปรินต์ ArXiv · ยังไม่ผ่าน Peer Review`** ครบ 100%, เพิ่มแผง **`อ่านต่อฉบับก่อนหน้า`** เมื่อวันล่าสุดมี < 3 ข่าว, ล้าง filler เก่าในบทความ, ปุ่มมือถือ 44px, เพิ่ม `npm test` (`qa-regression.mjs`) |
+| **1 ธ.ค. 2026** | `23845ed`, `b89d10e` | **Black-Box QA ชุดที่ 2 (`Qa_test01.md` 15 ข้อ → ตรวจซ้ำ `Qa_test02_regression.md`):**<br>- เจ้าของงานยืนยัน 2 กฎเพิ่ม: (1) **แสดงปุ่มแท็กบริษัทครบทุกค่ายเหมือนเดิม** แต่เพิ่มคอนทราสต์สถานะ `disabled` ให้อ่านชัดทั้ง Light/Dark Mode, (2) คง **ค้นหาทั้งคลังเป็นค่าเริ่มต้น** พร้อมสวิตช์ `[ทั้งคลัง \| ฉบับนี้]` ติดช่องค้นหาและเปลี่ยนป้าย Dropdown วันที่เป็น `ค้นหาทุกวัน (ทั้งคลัง)`<br>- แก้ `QA-CRIT-01` (คำนวณสัปดาห์/ช่วงวันจาก `published_at` เวลาไทยทั้ง Frontend และ `schemas.py`), `QA-CRIT-02` (`URL > localStorage`), สร้าง `EditorialSelect.tsx` แทน `<select>`, `ResizeObserver` ปุ่มเลื่อนแท็บทุกขนาดจอ, Mobile `ตัวกรอง` Drawer, การ์ด `<a href="?news=...">` รองรับ Middle-click, เพิ่ม `FooterInfoModal.tsx`, เพิ่ม `extra_source_urls` + batch URL dedup ใน Pipeline และอัปเดต `Project detail.md` + `README.md` |
+
+---
+
+## 4. สถานะปัจจุบันของช่วง "ทดสอบและแก้ไข" (Current QA Status & Pending Work)
+
+### 4.1 ผลตรวจล่าสุด (`Qa_test02_regression.md` — 1 ธ.ค. 2026 บน https://ainews-by-pp.vercel.app/)
+- **🔴 Critical:** `2/2 PASS` (`0 FAIL`)
+- **🟠 Major:** `7/7 PASS` (`0 FAIL`)
+- **🟡 Minor:** `4/6 PASS`, `2/6 PARTIAL` (`0 FAIL`)
+- **Dark/Light Mode Regression:** `1/1 PASS`
+- **Passive Hygiene:** `0 Console Errors` · `0 Failed Requests (50/50 OK)` · `0 Broken Images`
+
+### 4.2 งานคงค้างและสิ่งที่ต้องทำต่อในช่วงทดสอบและแก้ไข (Actionable Backlog)
+
+#### A. งานฝั่งข้อมูลและ Operations ที่ต้องยืนยัน / ทำต่อ
+1. **ตรวจสอบการรัน `supabase/security_hardening.sql` บน Production DB:**
+   - ยืนยันกับเจ้าของงานว่ารันไฟล์ `supabase/security_hardening.sql` ใน **Supabase → SQL Editor** แล้วหรือยัง (ปิด public read บน `pipeline_runs`, revoke write `anon`, pin `search_path`, ตั้ง `statement_timeout = '3s'`)
+   - หลังรันแล้ว ควรทดสอบยิง `GET /rest/v1/pipeline_runs` ด้วย anon key เพื่อยืนยันว่าโดนปฏิเสธสิทธิ์จริง (เนื่องจาก `Qa_test02_regression.md` ตรวจเฉพาะ UI/UX ไม่ได้ตรวจ DB/API Security)
+2. **เคลียร์แถวข่าวซ้ำเก่า 1 แถวในฉบับ `22 พ.ย. 2026` (`QA-MIN-06`):**
+   - ข่าวเก่าวันที่ 22 พ.ย. 2026 มี 2 การ์ดเรื่องพลังงาน Anthropic ที่ชี้ไปกระทู้ HN เดียวกัน (`https://news.ycombinator.com/item?id=50597612`) ซึ่งเกิดก่อนที่เราเพิ่ม URL dedup ใน `supabase_client.py`
+   - SQL สำหรับตรวจสอบและลบแถวซ้ำใน Supabase SQL Editor (ถามยืนยันเจ้าของงานก่อนรัน):
+     ```sql
+     -- 1) ตรวจสอบก่อนลบ
+     SELECT id, cluster_slug, title_th, importance_score, published_at
+     FROM public.news_items
+     WHERE source_urls::text LIKE '%item?id=50597612%'
+     ORDER BY importance_score DESC, created_at ASC;
+
+     -- 2) ลบแถวซ้ำ (เก็บแถวที่คะแนนสูงกว่าไว้ 1 แถว)
+     DELETE FROM public.news_items
+     WHERE id IN (
+       SELECT id FROM (
+         SELECT id,
+                ROW_NUMBER() OVER (ORDER BY importance_score DESC, created_at ASC) AS rn
+         FROM public.news_items
+         WHERE source_urls::text LIKE '%item?id=50597612%'
+       ) t
+       WHERE rn > 1
+     );
+     ```
+3. **ตรวจผลรัน Cron รอบถัดไป (04:15 น. ICT):**
+   - ตรวจ GitHub Actions Run ล่าสุดหลัง commit `23845ed` เพื่อยืนยัน 4 พฤติกรรมใหม่บนข้อมูลจริง:
+     1. ข่าวใหม่ที่เผยแพร่วันอาทิตย์หรือวันพฤหัสบดี ถูกบันทึก `week_id` และ `batch_type` ตรงกับเวลาไทย 100% (`derive_ict_week_and_cycle`)
+     2. ข่าว `Rumor Radar` จาก Hacker News / Lobste.rs ที่ลิงก์บทความภายนอก แสดง **ทั้งลิงก์บทความต้นทาง และลิงก์กระทู้พูดคุย** ใน Modal (`extra_source_urls`)
+     3. ข่าวสื่อที่ขึ้นต้น `[ลือ]` / `[Rumor]` ถูกจัดเข้า `Rumor Radar` อัตโนมัติ ไม่ขึ้นเป็นข่าวหลัก
+     4. บทความใหม่ในหมวด `policy_rules` / `partnerships_deals` / `benchmarks_testing` ใช้หัวข้อตรงหมวด 3–5 ข้อและไม่มีประโยค filler *"ไม่ใช่การเปิดตัวสินค้า..."*
+
+#### B. งานขัดเกลา UI/UX (Optional Polish จาก `Qa_test02_regression.md` — รอเจ้าของงานยืนยันก่อนแก้)
+1. **`QA-MAJ-01 Polish` (ป้าย Dropdown สัปดาห์ตอนปิดเมนู):** ปัจจุบัน `สัปดาห์ 49 · 30 พ.ย.–6 ธ.ค. 2026 (ล่าสุด · 15 ข่าว)` โดนย่อเหลือ `(ล่...` บน Desktop `1280px` → พิจารณาย่อเป็น `W49 · 30 พ.ย.–6 ธ.ค. (15 ข่าว)` ใน `FilterBar.tsx` / `editorialUtils.ts` ให้เห็นจำนวนข่าวโดยไม่ต้องกดเปิดเมนู
+2. **`QA-MAJ-07 Polish` (ช่องไฟ Header บนจอเล็กมาก `<= 360px`):** ที่ `375px` ตัว `S` ใน `AINEWS` อยู่ชิดขอบปุ่ม `บันทึก (0)` เล็กน้อย → พิจารณาปรับขนาดตัวอักษร/padding บน `Header.tsx` ให้รองรับ `360px` โปร่งขึ้น
+3. **`QA-MIN-05 PARTIAL` (บทสรุปย่อบนการ์ดจบประโยคสมบูรณ์):** Hero Card และการ์ด Rumor บางใบยังตัดคำค้างท้ายบรรทัด เช่น `...ในบัญชี TechCrunch...` หรือ `...Search, Maps และ...` → พิจารณาปรับความยาว/ตัวตัดคำใน `editorialUtils.ts` (`truncateThaiAtWordBoundary`) หรือเพิ่มฟิลด์ `short_summary` ฝั่ง Pipeline ให้จบประโยคสมบูรณ์ใน 2–3 บรรทัด
+4. **`QA-MIN-06 Polish` (คำอธิบายศัพท์เทคนิควิจัย):** ใน `prompts.py` เพิ่มแนวทางให้แทรกคำอธิบายไทยสั้นๆ สำหรับศัพท์วิจัยยากๆ แล้ว (เช่น `Indirect Prompt Injection`) — รอสังเกตคุณภาพจากรอบรันถัดไปว่าผู้อ่านทั่วไปเข้าใจง่ายขึ้นหรือต้องปรับ Prompt เพิ่มเติม
+
+#### C. ข้อเสนอแนะการทดสอบรอบต่อไป (Next QA Pass)
+- ทดสอบ **Security / RLS Verification** บน Production (ยืนยัน `pipeline_runs` ปิดสิทธิ์ `anon`, ทดลองยิง `INSERT/UPDATE/DELETE` ด้วย anon key ต้องถูกบล็อก, ตรวจ CSP/HSTS headers บน `ainews-by-pp.vercel.app`)
+- ทดสอบ **Post-Cron Pipeline Verification** หลังรอบ 04:15 น. วันถัดไป (เช็ก Rumor dual-links, per-item week/cycle ใน DB, และไม่มีข่าวซ้ำข้ามวัน)
+- หากแก้ Optional Polish ข้อ B แล้ว ให้รัน `npm test` + `npx tsc --noEmit` + `npm run build` + ทดสอบ Chrome บน `1280×800`, `768×1024`, `375×812` (และ `360×800`), โหมด Light/Dark, และฟอนต์ `ก`/`ก+`/`ก++` ซ้ำ
+
+---
+
+## 5. สัญญาและข้อกำหนดทางเทคนิคที่ห้ามทำลาย (Core Invariants)
+
+1. **Single Source of Truth ด้านวันที่และสัปดาห์:**
+   - ทั้งรายวัน, รายสัปดาห์ (`YYYY-WNN`), ต้น/ปลายสัปดาห์ (`midweek` จ.–พฤ. / `weekend` ศ.–อา.) และ Modal ต้องอิง **`published_at` ในโซนเวลา `Asia/Bangkok`** เสมอ (`editorialUtils.ts` + `pipeline/schemas.py`)
+   - ใช้ปี **ค.ศ. (`2026`)** ทั่วทั้งเว็บและใน Prompt Stage 2 ห้ามปน พ.ศ.
+2. **ลำดับความสำคัญ URL Routing (`URL Query > localStorage > Default`):**
+   - Query Parameters ทั้งหมด: `mode`, `date`, `week`, `cycle`, `tab`, `company`, `sort`, `q`, `scope`, `saved`, `news`
+   - ลิงก์ `?date=YYYY-MM-DD` ต้องเปิดโหมดรายวันเสมอแม้ `localStorage` จำ `weekly`
+   - ลิงก์ `?news=<invalid>` ต้องแสดง Alert และล้างพารามิเตอร์ออกด้วย `replaceState`
+   - การคลิกโลโก้ `AINEWS` ต้องรีเซ็ตทุกพารามิเตอร์กลับ `/` (ฉบับล่าสุด)
+3. **ป้ายระดับความน่าเชื่อถือ 5 ระดับ (`getNewsTrustInfo` ใน `editorialUtils.ts`):**
+   - `official`: `ยืนยันทางการ` (มือถือ: `ทางการ`) — เฉพาะประกาศทางการบริษัท/หน่วยงานที่ไม่ใช่ ArXiv หรือ Code Repo
+   - `preprint`: `พรีปรินต์ ArXiv · ยังไม่ผ่าน Peer Review` — ทุกงานวิจัยบน ArXiv/bioRxiv/OpenReview หรือข้อความระบุพรีปรินต์ (ห้ามติดป้ายยืนยันทางการ)
+   - `multi_press` / `press`: `รายงานจากสื่อหลายสำนัก` / `สื่อเทคโนโลยี`
+   - `press_unconfirmed`: `สื่อรายงาน · รอยืนยัน` — ข่าวสื่อที่อ้างแหล่งข่าวนิรนามหรือมี `[ลือ]`
+   - `rumor`: `Rumor Radar · ยังไม่ยืนยันทางการ`
+4. **ความคาดหวัง UX ที่เจ้าของงานเลือกไว้แล้ว:**
+   - ปุ่มแท็กบริษัทให้ **แสดงครบทุกค่ายเสมอ** (`OpenAI`, `Anthropic`, `Google`, `Meta`, `xAI`, `DeepSeek`, `Open-Source`, `Other`) โดยค่ายที่มี `0` ข่าวต้อง `disabled` และมีคอนทราสต์อ่านชัดทั้ง Light/Dark Mode
+   - ช่องค้นหาให้ **ค้นทั้งคลังข่าวเป็นค่าเริ่มต้น** มีสวิตช์ `[ทั้งคลัง | ฉบับนี้]` ติดช่องค้นหา และให้ Dropdown วันที่แสดง `ค้นหาทุกวัน (ทั้งคลัง)` เพื่อไม่ให้ขัดแย้งกัน
+   - การ์ดข่าวใช้ stretched `<a href="?news=...">` รองรับ Middle-click / Ctrl+Click เปิดแท็บใหม่
+   - บนมือถือ (`< 640px`) ปุ่มควบคุมทั้งหมดต้องมีขนาดแตะ `>= 44px` และฟิลเตอร์รองพับอยู่ในปุ่ม `ตัวกรอง`
+5. **Security Invariants:**
+   - ฝั่ง Frontend ห้ามรับ `service_role` / `sb_secret_` (`supabase.ts` ตรวจ JWT `role === 'anon'`)
+   - ลิงก์และรูปภายนอกฝั่ง Frontend ทุกจุดต้องผ่าน `urlSafety.ts`
+   - การดึง HTTP ภายนอกใน Python ทุกจุดต้องผ่าน `pipeline/ingestion/http_safety.py`
+
+---
+
+## 6. แผนผังไฟล์และจุดแก้ไขสำคัญ (Quick File Reference)
+
+| พื้นที่ | ไฟล์สำคัญ |
+| :--- | :--- |
+| **Frontend Core** | `frontend/src/App.tsx`, `frontend/src/lib/editorialUtils.ts`, `frontend/src/lib/supabase.ts`, `frontend/src/lib/urlSafety.ts`, `frontend/src/types/news.ts` |
+| **Frontend UI** | `frontend/src/components/Header.tsx`, `TabNavigation.tsx`, `FilterBar.tsx`, `EditorialSelect.tsx`, `NewsCard.tsx`, `ReaderModal.tsx`, `FooterInfoModal.tsx`, `BroadsheetSkeleton.tsx`, `RichThaiText.tsx`, `ErrorBoundary.tsx` |
+| **Frontend Security & Tests** | `frontend/vercel.json`, `frontend/public/_headers`, `frontend/scripts/qa-regression.mjs` (`npm test`) |
+| **Backend Pipeline** | `pipeline/main.py`, `config.py`, `sources.py`, `schemas.py`, `prompts.py` |
+| **Ingestion & Safety** | `pipeline/ingestion/http_safety.py`, `rss_fetcher.py`, `community_rumor_fetcher.py`, `reddit_fetcher.py`, `image_extractor.py`, `deduplicator.py` |
+| **AI & Database** | `pipeline/ai_processor/batch_client.py`, `stage1_haiku.py`, `stage2_opus.py`, `pipeline/db/supabase_client.py`, `check_connection.py` |
+| **Database & CI/CD** | `supabase/schema.sql`, `supabase/security_hardening.sql`, `.github/workflows/daily_news_pipeline.yml`, `.env.example` |
+| **Project Docs** | `Project detail.md`, `README.md`, `HANDOVER.md` |
+
+---
+
+## 7. ข้อมูล Operations, Secrets & คำสั่งตรวจสอบ (Handover Ops)
+
+### 7.1 บัญชีและตัวแปรสภาพแวดล้อมที่ต้องส่งมอบ (ไม่ระบุค่าจริงในไฟล์นี้)
+- **GitHub Repository Secrets (`Settings → Secrets and variables → Actions`):**
+  - `ANTHROPIC_API_KEY`, `SUPABASE_URL`, `SUPABASE_SERVICE_ROLE_KEY`, *(Optional)* `REDDIT_CLIENT_ID`, `REDDIT_CLIENT_SECRET`
+- **GitHub Repository Variables (Optional):**
+  - `STAGE1_MODEL` (`claude-haiku-5-5`), `STAGE2_MODEL` (`claude-sonnet-5-5`), `STAGE2_THINKING_BUDGET` (`4000`)
+- **Vercel (`Root Directory = frontend`, Build `npm run build`, Output `dist`):**
+  - `VITE_SUPABASE_URL`, `VITE_SUPABASE_ANON_KEY` (Public Anon Key เท่านั้น)
+- **cron-job.org (ปลุก GitHub Actions ทุกวัน 04:15 น. Asia/Bangkok):**
+  - Method: `POST`
+  - URL: `https://api.github.com/repos/aiy157/AinewsByPP/actions/workflows/daily_news_pipeline.yml/dispatches`
+  - Headers: `Authorization: Bearer <GitHub Fine-Grained PAT (Actions: Read & Write)>`, `Accept: application/vnd.github+json`, `X-GitHub-Api-Version: 2022-11-28`, `User-Agent: cron-job-org`
+  - Body: `{"ref":"main","inputs":{"batch_type":"auto","lookback_hours":"28","dry_run":false}}`
+  - *ข้อควรระวัง:* ตรวจวันหมดอายุของ Fine-Grained PAT ใน `cron-job.org` เพื่อป้องกัน Cron หยุดรันโดยไม่รู้ตัว
+
+### 7.2 คำสั่งตรวจสอบทุกครั้งก่อน Commit / Push
+```bash
+# 1) Frontend Regression Suite + TypeCheck + Production Build
+cd frontend
+npm test
+npx tsc --noEmit
+npm run build
+
+# 2) Backend Syntax Check + Connectivity + Dry-Run ($0 AI/DB Cost)
+cd ..
+.venv\Scripts\python -m py_compile pipeline/main.py pipeline/schemas.py pipeline/prompts.py pipeline/config.py pipeline/db/supabase_client.py pipeline/ingestion/rss_fetcher.py pipeline/ingestion/community_rumor_fetcher.py pipeline/ingestion/deduplicator.py pipeline/ingestion/http_safety.py
+.venv\Scripts\python -m pipeline.db.check_connection
+.venv\Scripts\python -m pipeline.main --dry-run
+```
