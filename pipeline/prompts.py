@@ -57,13 +57,14 @@ except ImportError:
 # 1. Constants & UI / Schema Contracts
 # ==============================================================================
 
-PROMPT_VERSION = "2.4.0"
+PROMPT_VERSION = "2.4.1"
 
 DEFAULT_STAGE1_MODEL = "claude-haiku-5-5"
 DEFAULT_STAGE2_MODEL = "claude-sonnet-5-5"
 DEFAULT_STAGE1_MAX_TOKENS = 32768
 DEFAULT_STAGE2_MAX_TOKENS = 40000
 DEFAULT_STAGE2_THINKING_BUDGET = 4000
+VALID_EFFORT_LEVELS: Tuple[str, ...] = ("low", "medium", "high", "max")
 
 VERIFIED_SECTION_PREFIXES: Tuple[str, ...] = (
     "ที่มาและบริบท:",
@@ -125,12 +126,12 @@ _BUDDHIST_ERA_RE = re.compile(r"(?:พ\.ศ\.|(?<!\d)25(?:6[5-9]|7[0-5])(?!\d))"
 # Detects raw bracketed rumor prefixes on any headline (UI renders dedicated badges separately)
 _RUMOR_TITLE_PREFIX_RE = re.compile(r"^\s*\[(?:ข่าวลือ|ลือ|rumor|leak)\]\s*", re.IGNORECASE)
 
-# Soft check for sentence-2 starting directly with a bare English publisher/company name after a Thai char
+# Soft check for sentence-2 starting directly with a bare English publisher/company name after a Thai noun
 _BARE_ENGLISH_SENTENCE2_RE = re.compile(
-    r"([ก-๛]+)\s+(?:TechCrunch|The Verge|Bloomberg|Reuters|CNBC|Blognone|OpenAI|Anthropic|Google|Meta|Nvidia|Microsoft|Amazon|Apple|xAI|DeepSeek)\s+"
-    r"(?:รายงานว่า|ระบุว่า|เปิดเผยว่า|ประกาศ|กล่าวว่า)",
+    r"([ก-๛]+)\s+(?:[A-Z][A-Za-z0-9.-]{1,24}(?:\s+[A-Z][A-Za-z0-9.-]{1,24})?)\s+"
+    r"(?:รายงานว่า|ระบุว่า|เปิดเผยว่า|ประกาศ(?:ว่า|เปิด)?|กล่าวว่า|ชี้ว่า|ยืนยันว่า|อ้างว่า)",
 )
-_THAI_CONNECTOR_ENDINGS: Tuple[str, ...] = (
+_THAI_CONNECTOR_OR_SUBJECT_ENDINGS: Tuple[str, ...] = (
     "โดย",
     "ทั้งนี้",
     "ขณะที่",
@@ -150,13 +151,36 @@ _THAI_CONNECTOR_ENDINGS: Tuple[str, ...] = (
     "เมื่อ",
     "หาก",
     "แม้",
+    "บอร์ด",
+    "บริษัท",
+    "ทีม",
+    "ค่าย",
+    "ซีอีโอ",
+    "ผู้บริหาร",
+    "ผู้ก่อตั้ง",
+    "นักวิจัย",
+    "รายงาน",
+    "สื่อ",
+    "ทาง",
+    "ฝั่ง",
+    "ระบบ",
+    "โมเดล",
+    "หน่วยงาน",
+)
+_UNDISCLOSED_KEY_FACT_RE = re.compile(r"^\s*(?:ยังไม่เปิดเผย|ไม่ระบุ|ไม่เปิดเผย|ไม่มีข้อมูล)\s*$")
+_FENCED_BLOCK_SEARCH_RE = re.compile(
+    r"```(?:json|JSON)?\s*\n?(.*?)\n?\s*```",
+    re.DOTALL,
 )
 
 
 def _has_bare_english_sentence2(text: str) -> bool:
     for match in _BARE_ENGLISH_SENTENCE2_RE.finditer(text):
+        # Only flag sentence-2 transitions (avoid false positives on opening subject of sentence 1)
+        if match.end(1) < 35:
+            continue
         prev_thai_word = match.group(1)
-        if not prev_thai_word.endswith(_THAI_CONNECTOR_ENDINGS):
+        if not prev_thai_word.endswith(_THAI_CONNECTOR_OR_SUBJECT_ENDINGS):
             return True
     return False
 
@@ -552,7 +576,9 @@ Follow these strict Thai writing and UI-rendering rules:
      * `status == "rumor"`: ALWAYS use cautious Thai attribution (`คาดว่า`, `อ้างว่า`, `มีรายงานเบาะแส`, `ยังไม่ยืนยันอย่างเป็นทางการ`).
 
 3. FIELD-BY-FIELD CONSTRAINTS:
-   - `title_th` (15–220 chars, target 70–145 chars): Crisp, authoritative Thai headline naming the actor, core development, and concrete quantitative impact. Do NOT prepend `[ข่าวลือ]`, `[ลือ]`, `[Rumor]`, or `[Leak]` to ANY headline (the UI renders its own status badge). For `benchmarks_testing` papers, ALWAYS translate esoteric research jargon (such as `pAUROC@20`, `Forward Pass`, `Syntactic Kernel`, `Indirect Prompt Injection`) into clear plain-Thai meaning/outcome in the headline (keeping the English term in parentheses only when helpful) so non-researcher readers grasp the core finding immediately.
+   - `title_th` (15–220 chars, target 70–145 chars): Crisp, authoritative Thai headline naming the actor, core development, and concrete quantitative impact. Do NOT prepend `[ข่าวลือ]`, `[ลือ]`, `[Rumor]`, or `[Leak]` to ANY headline (the UI renders its own status badge). For `benchmarks_testing` papers, ALWAYS translate esoteric research jargon (such as `pAUROC@20`, `Forward Pass`, `Syntactic Kernel`, `Indirect Prompt Injection`, `Silent Ingestion`) into clear plain-Thai meaning/outcome in the headline (keeping the English term in parentheses only when helpful) so non-researcher readers grasp the core finding immediately:
+     * BAD: "งานวิจัยเผยวิธีป้องกัน Indirect Prompt Injection ผ่าน Forward Pass ทำคะแนน pAUROC@20 แตะ 94.2%"
+     * GOOD: "งานวิจัยพรีปรินต์ ArXiv เสนอวิธีสกัดคำสั่งลวงแฝงในเอกสาร (Indirect Prompt Injection) ระหว่างประมวลผลรอบเดียว แม่นยำ 94.2%"
    - `tldr_th` (40–420 chars, target 220–360 chars): 2 information-dense Thai sentences for preview cards and reader standfirst. Front-load the #1 fact, mechanism, and headline number in sentence 1, and practical impact/rollout in sentence 2. ALWAYS begin sentence 2 with an explicit Thai connector/transition word (e.g., `โดย`, `ทั้งนี้`, `ขณะที่`, `พร้อม`, `นอกจากนี้`, `อย่างไรก็ตาม`) — NEVER start sentence 2 with a bare English media or company name directly after a Thai noun (e.g., write `...ในบัญชี โดย TechCrunch รายงานว่า...`, NEVER `...ในบัญชี TechCrunch รายงานว่า...`). For rumors, end with `(ยังไม่ยืนยันทางการ)`.
    - `key_facts` (prefer EXACTLY 4 objects `{label, value}`; 3 minimum):
      * `label`: Short Thai metric label (<= 26 chars ideal, max 60 chars) so it never clips on cards.
@@ -591,7 +617,7 @@ No markdown fences, no commentary before or after the JSON.
 {
   "week_id": "2026-W47",
   "batch_type": "midweek",
-  "superseded_rumor_slugs": [],
+  "superseded_rumor_slugs": ["rumor-anthropic-auto-caching-leak"],
   "items": [
     {
       "cluster_slug": "anthropic-multi-turn-prompt-caching-batch",
@@ -609,7 +635,7 @@ No markdown fences, no commentary before or after the JSON.
         {"label": "รุ่นที่รองรับ", "value": "Claude Opus · Sonnet · Haiku"}
       ],
       "summary_bullets": [
-        "ที่มาและบริบท: Anthropic อัปเกรดโครงสร้างพื้นฐานของระบบ API ครั้งสำคัญด้วยการเปิดตัวโหมด Auto-Prefix Prompt Caching สำหรับทั้ง Messages API และ Message Batches API เพื่อปลดล็อกคอขวดเดิมในการสร้างระบบ Agent และเวิร์กโฟลว์วิเคราะห์เอกสารขนาดใหญ่ ก่อนหน้านี้นักพัฒนาจำเป็นต้องแทรกแท็ก cache_control เพื่อกำหนดจุดตัดแคชด้วยตัวเองในโค้ดทุกครั้งที่ประวัติการสนทนา ชุดคำสั่งระบบ หรือคลังเอกสารเปลี่ยนแปลง ส่งผลให้โค้ดฝั่งแอปพลิเคชันดูแลยากและมักเกิด Cache Miss โดยไม่ตั้งใจ การเปลี่ยนมาบริหารแคชแบบอัตโนมัติฝั่งเซิร์ฟเวอร์จึงมุ่งลดภาระทางวิศวกรรมและทำให้แอปพลิเคชันที่ใช้บริบทยาวสามารถคุมต้นทุนได้อย่างสม่ำเสมอมากขึ้น",
+        "ที่มาและบริบท: Anthropic อัปเกรดโครงสร้างพื้นฐานของระบบ API ครั้งสำคัญด้วยการเปิดตัวโหมด Auto-Prefix Prompt Caching สำหรับทั้ง Messages API และ Message Batches API ซึ่งยืนยันกระแสคาดการณ์ก่อนหน้าในคอมมูนิตี้นักพัฒนาได้อย่างเป็นทางการ ก่อนหน้านี้นักพัฒนาจำเป็นต้องแทรกแท็ก cache_control เพื่อกำหนดจุดตัดแคชด้วยตัวเองในโค้ดทุกครั้งที่ประวัติการสนทนา ชุดคำสั่งระบบ หรือคลังเอกสารเปลี่ยนแปลง ส่งผลให้โค้ดฝั่งแอปพลิเคชันดูแลยากและมักเกิด Cache Miss โดยไม่ตั้งใจ การเปลี่ยนมาบริหารแคชแบบอัตโนมัติฝั่งเซิร์ฟเวอร์จึงมุ่งลดภาระทางวิศวกรรมและทำให้แอปพลิเคชันที่ใช้บริบทยาวสามารถคุมต้นทุนได้อย่างสม่ำเสมอมากขึ้น",
         "เจาะลึกสเปกและกลไกเทคนิค: เบื้องหลังการทำงานของโหมดนี้คือเอนจินฝั่งเซิร์ฟเวอร์ที่จะสแกนและคำนวณค่า Hash ของโครงสร้างคำขอแบบเป็นบล็อกต่อเนื่อง ไล่ตั้งแต่ส่วน System Prompt ชุดนิยามเครื่องมือ (Tool Definitions) ไปจนถึงประวัติการสนทนาแบบ Multi-Turn โดยอัตโนมัติ เมื่อคำขอใหม่เข้ามาและเอนจินตรวจพบส่วนนำหน้า (Prefix) ที่ตรงกับสถานะในหน่วยความจำความเร็วสูง ระบบจะโหลด KV Cache เดิมกลับมาประมวลผลต่อทันทีแทนที่จะต้องคำนวณขั้นตอน Prefill ซ้ำตั้งแต่โทเค็นแรก กลไกนี้ทำงานโปร่งใสในระดับโครงสร้างพื้นฐานและสามารถทำงานร่วมกับโหมด Extended Thinking ภายในคำขอเดียวกันได้โดยไม่ขัดจังหวะการให้เหตุผลของโมเดล",
         "ตัวเลขและผลเปรียบเทียบ: จากข้อมูลประสิทธิภาพที่เปิดเผย สำหรับเวิร์กโฟลว์ที่ส่งบริบทซ้ำขนาดเกิน 100,000 Tokens ระบบแคชอัตโนมัติช่วยหั่นค่าใช้จ่ายส่วนของ Input Tokens ลงได้สูงสุดถึง 75% เมื่อเทียบกับการประมวลผลแบบไม่ใช้แคช และเมื่อนำมาใช้งานควบคู่กับส่วนลดพื้นฐาน 50% ของ Message Batches API จะทำให้ต้นทุนรวมต่อรอบลดลงเกือบ 85% จากราคาปกติในระดับมาตรฐาน นอกจากนี้ในมิติความเร็วการตอบสนอง การข้ามขั้นตอน Prefill ส่วนที่ซ้ำซ้อนยังช่วยลดระยะเวลารอโทเค็นแรกหรือ Time-to-First-Token (TTFT) ลงได้มากกว่า 55% อย่างมีนัยสำคัญ",
         "การเข้าถึงและเงื่อนไขการใช้งาน: ฟีเจอร์ Auto-Prefix Prompt Caching เปิดให้ใช้งานทันทีบนโมเดลหลักครบทั้ง 3 ระดับ ได้แก่ Claude Opus, Claude Sonnet และ Claude Haiku ผ่าน Anthropic API โดยตรง รวมถึงพาร์ตเนอร์คลาวด์หลักในทุกภูมิภาคที่รองรับ ที่สำคัญคือไม่มีการเรียกเก็บค่าธรรมเนียมเปิดใช้งานฟีเจอร์เพิ่มเติม และนักพัฒนาที่เรียกใช้ API อยู่เดิมสามารถรับประโยชน์ได้ทันทีโดยไม่ต้องรื้อโครงสร้าง Payload หรือคอยอัปเดตตำแหน่งแท็กแคชแบบ Manual อีกต่อไป ทั้งนี้รองรับการใช้งานร่วมกับทั้งงานโต้ตอบเรียลไทม์และงานประมวลผลแบบชุดขนาดใหญ่",
@@ -621,6 +647,34 @@ No markdown fences, no commentary before or after the JSON.
       ],
       "importance_score": 10,
       "published_at": "2026-11-17T16:30:00Z"
+    },
+    {
+      "cluster_slug": "retryrealistic-agent-tool-failure-monitor",
+      "status": "verified",
+      "category": "benchmarks_testing",
+      "company_tags": ["Open-Source"],
+      "image_url": null,
+      "image_credit": null,
+      "title_th": "งานวิจัยพรีปรินต์ ArXiv พบ AI Agent เผลอรับข้อมูลผิดพลาดและแต่งคำตอบสูงถึง 26% หลังเครื่องมือล้มเหลว เสนอระบบตรวจก่อนตอบ",
+      "tldr_th": "งานวิจัยพรีปรินต์บน ArXiv ทดสอบ AI Agent 4 ระบบในสภาพแวดล้อมจำลอง RetryRealistic รวม 2,100 รอบ พบว่าภาวะรับข้อมูลเสียโดยไม่รู้ตัว (Silent Ingestion) ทำให้ Agent แต่งคำตอบอย่างมั่นใจสูงถึง 6–26% โดยทีมวิจัยเสนอตัวกำกับแบบตรวจสอบก่อนตอบ (Verification-First Monitor) ที่ช่วยลดการแต่งคำตอบจาก 17.3% เหลือ 10.8%",
+      "key_facts": [
+        {"label": "อัตราแต่งคำตอบมั่นใจ", "value": "6–26% (สูงสุด 38% เมื่อข้อมูลแหว่ง)"},
+        {"label": "ลดการแต่งคำตอบด้วย Monitor", "value": "17.3% เหลือ 10.8%"},
+        {"label": "เพิ่มอัตราฟื้นตัวถูกต้อง", "value": "45.6% เป็น 56.3%"},
+        {"label": "ขนาดการทดสอบ", "value": "4 Agent · 2,100 รอบ · 8 เครื่องมือ"}
+      ],
+      "summary_bullets": [
+        "ที่มาและโจทย์วิจัย: งานวิจัยพรีปรินต์บน ArXiv ฉบับนี้ศึกษาพฤติกรรมความล้มเหลวของ AI Agent ที่เรียกใช้เครื่องมือภายนอกเมื่อเกิดเหตุขัดข้องระหว่างทำงานจริง เช่น ไฟล์ติดสิทธิ์เข้าถึง ฐานข้อมูลตอบกลับไม่ครบ หรือเซิร์ฟเวอร์ขัดข้อง ทีมวิจัยระบุกลไกปัญหาหลักที่เรียกว่า \"Silent Ingestion\" หรือภาวะที่ Agent ยอมรับผลลัพธ์ผิดปกติจากเครื่องมือว่าถูกต้องตั้งแต่ครั้งแรกโดยไม่ลองเรียกใหม่หรือแจ้งเตือน แล้วนำไปแต่งคำตอบต่ออย่างมั่นใจ ซึ่งถือเป็นความเสี่ยงสำคัญในการนำ Agent ขึ้นระบบงานจริง",
+        "ระเบียบวิธีและกลไกหลัก: ทีมผู้วิจัยสร้างชุดทดสอบแบบ Sandbox ชื่อ RetryRealistic ที่จำลองสภาพแวดล้อมระบบปฏิบัติการจริงครบทั้งระบบไฟล์พร้อมสิทธิ์การเข้าถึง ฐานข้อมูล SQLite เซิร์ฟเวอร์ HTTP แบบควบคุมผลได้ และ Shell แบบจำกัดสิทธิ์ ครอบคลุมเครื่องมือ 8 ชนิด ความผิดพลาด 9 รูปแบบ และงานหลายขั้นตอน 30 โจทย์ จากนั้นเสนอตัวกำกับแบบ Verification-First Monitor ที่คอยตรวจสอบผลลัพธ์แบบมีโครงสร้างจากเครื่องมือก่อนและส่งคำสั่งให้ Agent แก้ไขแทนการสั่งบล็อกการทำงานแบบเด็ดขาด",
+        "ผลทดสอบและตัวเลขเปรียบเทียบ: จากการทดลองกับ AI Agent 4 ระบบรวม 2,100 รอบที่ฉีดความผิดพลาด พบว่าอัตราการฟื้นตัวได้ถูกต้องอยู่ระหว่าง 19–68% ขณะที่ 6–26% จบลงด้วยการแต่งคำตอบอย่างมั่นใจ โดยความผิดพลาดแบบคืนข้อมูลมาเพียงบางส่วนดันอัตราแต่งคำตอบพุ่งสูงถึง 38% เมื่อเทียบกับความผิดพลาดแบบปฏิเสธชัดเจนที่ทำให้ Agent ยอมรับว่าทำไม่ได้อย่างตรงไปตรงมา การติด Verification-First Monitor ช่วยเพิ่มการฟื้นตัวถูกต้องจาก 45.6% เป็น 56.3% และลดการแต่งคำตอบจาก 17.3% เหลือ 10.8% ขณะที่การปิดกระบวนการคิดทีละขั้น (Chain-of-Thought) ทำให้การแต่งคำตอบเพิ่มขึ้นอีก 8.3 จุดเปอร์เซ็นต์",
+        "การเปิดเผยโค้ดและข้อจำกัดการทดลอง: ทีมวิจัยเปิดเผยชุดทดสอบ RetryRealistic เครื่องมือฉีดความผิดพลาด และบันทึก Trace ที่มีคำอธิบายประกอบทั้งหมดเป็นโอเพนซอร์สบน GitHub เพื่อให้นักพัฒนาและนักวิจัยนำไปทดสอบซ้ำได้ทันที อย่างไรก็ตาม งานชิ้นนี้ยังอยู่ในสถานะพรีปรินต์บน ArXiv ที่ยังไม่ผ่านการตรวจประเมินจากผู้เชี่ยวชาญ (Peer Review) และตัวเลขทั้งหมดสะท้อนผลภายใต้ 30 โจทย์และ 4 ระบบ Agent ที่เลือกใช้ในการทดลองเท่านั้น",
+        "ผลกระทบและข้อสังเกตที่ควรรู้: ข้อค้นพบนี้ชี้ให้ทีมวิศวกร AI เห็นชัดเจนว่าความล้มเหลวแบบข้อมูลแหว่งหรือคืนค่าบางส่วนอันตรายกว่า Error ที่ล่มไปเลยอย่างมาก เพราะโมเดลมักไม่สงสัยและสร้างรายงานเท็จต่อทันที แนวทางปฏิบัติสำคัญสำหรับระบบ Production คือต้องมีชั้นตรวจสอบผลลัพธ์เครื่องมือแบบมีโครงสร้างคั่นก่อนส่งเข้าสู่ขั้นตอนสรุปคำตอบ และหลีกเลี่ยงการปิดขั้นตอนคิดไตร่ตรองในงานที่ต้องจัดการ Error หลายขั้นตอน"
+      ],
+      "source_urls": [
+        {"title": "ArXiv cs.AI", "url": "https://arxiv.org/abs/2611.28341", "is_official": true}
+      ],
+      "importance_score": 7,
+      "published_at": "2026-11-17T15:00:00Z"
     },
     {
       "cluster_slug": "eu-ai-office-compute-threshold-reporting-2026",
@@ -875,6 +929,10 @@ def build_stage2_message_params(
     }
     if thinking_budget_tokens > 0:
         if "5-" in model or "4-6" in model:
+            if effort not in VALID_EFFORT_LEVELS:
+                raise ValueError(
+                    f"Invalid effort '{effort}'. Must be one of {VALID_EFFORT_LEVELS}."
+                )
             params["thinking"] = {"type": "adaptive"}
             params["output_config"] = {"effort": effort}
         else:
@@ -897,19 +955,31 @@ def build_stage2_message_params(
 
 def extract_json_payload(raw_text: str) -> str:
     """
-    Extracts raw JSON text from an LLM text block.
-    Strips outer Markdown fences only if the model accidentally emitted them;
-    does NOT rewrite or mutate the underlying JSON payload.
+    Extracts raw JSON text from an LLM text block deterministically.
+    Handles clean raw JSON, outer/embedded Markdown code fences, or accidental
+    preamble/trailing prose using `json.JSONDecoder().raw_decode()` without
+    mutating any inner JSON content.
     """
     stripped = raw_text.strip()
     fence_match = _CODE_FENCE_RE.match(stripped)
     if fence_match:
         return fence_match.group(1).strip()
 
+    embedded_fence = _FENCED_BLOCK_SEARCH_RE.search(stripped)
+    if embedded_fence:
+        candidate = embedded_fence.group(1).strip()
+        if candidate.startswith("{"):
+            return candidate
+
     first_brace = stripped.find("{")
-    last_brace = stripped.rfind("}")
-    if first_brace != -1 and last_brace != -1 and last_brace > first_brace:
-        return stripped[first_brace : last_brace + 1]
+    if first_brace != -1:
+        try:
+            _, end_idx = json.JSONDecoder().raw_decode(stripped, first_brace)
+            return stripped[first_brace:end_idx]
+        except json.JSONDecodeError:
+            last_brace = stripped.rfind("}")
+            if last_brace > first_brace:
+                return stripped[first_brace : last_brace + 1]
     return stripped
 
 
@@ -1133,6 +1203,24 @@ def audit_stage2_output(
         if _has_bare_english_sentence2(item.tldr_th):
             warnings.append(
                 f"{ctx} tldr_th may lack a Thai connector word before a bare English name in sentence 2"
+            )
+
+        # Press-only verified trust-badge check (editorialUtils.ts downgrades to press_unconfirmed if "ข่าวลือ" appears early)
+        if item.status == "verified" and all(not src.is_official for src in item.source_urls):
+            early_scan = " ".join([item.tldr_th, *item.summary_bullets[:2]])
+            if "ข่าวลือ" in early_scan:
+                warnings.append(
+                    f"{ctx} press-only verified item uses literal 'ข่าวลือ' in tldr_th/sections 1-2 "
+                    "(triggers Frontend press_unconfirmed badge; use 'รายงานก่อนหน้าจากคอมมูนิตี้' for confirmed stories)"
+                )
+
+        # Avoid wasting multiple key_facts slots on "ยังไม่เปิดเผย"
+        undisclosed_fact_count = sum(
+            1 for kf in item.key_facts if _UNDISCLOSED_KEY_FACT_RE.match(kf.value)
+        )
+        if undisclosed_fact_count > 1:
+            warnings.append(
+                f"{ctx} key_facts has {undisclosed_fact_count} 'ยังไม่เปิดเผย' placeholder slots; replace with concrete disclosed facts"
             )
 
         # Markdown leakage & Buddhist Era year checks across all rendered Thai prose fields
