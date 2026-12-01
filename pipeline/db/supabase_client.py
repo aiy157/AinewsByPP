@@ -150,12 +150,42 @@ class AinewsSupabaseClient:
         batch_type: BatchType,
         items: List[Stage2NewsItem],
     ) -> int:
-        """Idempotently upserts curated news items into public.news_items."""
+        """Idempotently upserts curated news items into public.news_items with strict URL & key dedup."""
         if not items:
             logger.warning("No news items to upsert into Supabase.")
             return 0
 
-        payload = [to_supabase_row(week_id, batch_type, item) for item in items]
+        # Sort highest importance first so duplicate URLs/keys retain the strongest brief
+        ordered_items = sorted(items, key=lambda x: x.importance_score, reverse=True)
+        seen_keys: Set[Tuple[str, str, str]] = set()
+        seen_primary_urls: Set[str] = set()
+        payload: List[Dict[str, Any]] = []
+
+        for item in ordered_items:
+            row = to_supabase_row(week_id, batch_type, item)
+            conflict_key = (row["week_id"], row["batch_type"], row["cluster_slug"])
+            if conflict_key in seen_keys:
+                continue
+
+            item_urls = [
+                canonicalize_url(str(src.get("url") or ""))
+                for src in (row.get("source_urls") or [])
+                if isinstance(src, dict) and src.get("url")
+            ]
+            if item_urls and all(u in seen_primary_urls for u in item_urls):
+                logger.info(
+                    "Skipped duplicate-URL item '%s' (all source URLs already covered in batch).",
+                    row["cluster_slug"],
+                )
+                continue
+
+            seen_keys.add(conflict_key)
+            seen_primary_urls.update(item_urls)
+            payload.append(row)
+
+        if not payload:
+            return 0
+
         resp = (
             self.client.table("news_items")
             .upsert(payload, on_conflict="week_id,batch_type,cluster_slug")
@@ -163,7 +193,7 @@ class AinewsSupabaseClient:
         )
         saved_count = len(resp.data or [])
         logger.info(
-            "Upserted %d news items into Supabase (week_id=%s, batch_type=%s).",
+            "Upserted %d news items into Supabase (run week_id=%s, batch_type=%s).",
             saved_count,
             week_id,
             batch_type,

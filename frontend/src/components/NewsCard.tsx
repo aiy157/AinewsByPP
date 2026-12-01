@@ -14,6 +14,7 @@ import {
 } from '../types/news';
 import { getSafeImageUrl } from '../lib/urlSafety';
 import {
+  buildArticleHref,
   formatSourceSummary,
   formatThaiDateCE,
   getNewsTrustInfo,
@@ -58,7 +59,6 @@ const TEASER_SCALE: Record<FontScale, string> = {
   xlarge: 'text-[17px] leading-[1.85]',
 };
 
-// Relax / remove line-clamp when user enlarges font scale so text never clips mid-word
 const FEATURED_CLAMP: Record<FontScale, string> = {
   normal: 'line-clamp-3',
   large: 'line-clamp-4',
@@ -86,7 +86,6 @@ export const NewsCard: React.FC<NewsCardProps> = ({
 }) => {
   const [imageFailed, setImageFailed] = useState(false);
 
-  // Reset image error state if item changes
   useEffect(() => {
     setImageFailed(false);
   }, [item.id, item.image_url]);
@@ -94,6 +93,7 @@ export const NewsCard: React.FC<NewsCardProps> = ({
   const isRumor = item.status === 'rumor';
   const safeImageUrl = getSafeImageUrl(item.image_url, true);
   const hasVisibleImage = Boolean(safeImageUrl && !imageFailed);
+  const articleHref = buildArticleHref(item.cluster_slug);
 
   const categoryLabel =
     item.category && CATEGORY_LABELS[item.category]
@@ -120,12 +120,14 @@ export const NewsCard: React.FC<NewsCardProps> = ({
   const companyLabel =
     item.company_tags.length > 0 ? item.company_tags.join(' / ') : '';
 
-  const handleKeyDown = (e: React.KeyboardEvent) => {
-    if (e.target !== e.currentTarget) return;
-    if (e.key === 'Enter' || e.key === ' ') {
-      e.preventDefault();
-      onOpenReader(item);
+  // Support native Middle-click / Ctrl+Click / Cmd+Click / Right-click open in new tab,
+  // while unmodified left-click opens the instant ReaderModal smoothly
+  const handleArticleLinkClick = (e: React.MouseEvent<HTMLAnchorElement>) => {
+    if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) {
+      return;
     }
+    e.preventDefault();
+    onOpenReader(item);
   };
 
   const renderTrustBadge = () => {
@@ -135,9 +137,10 @@ export const NewsCard: React.FC<NewsCardProps> = ({
         <span
           data-trust-tier="official"
           title={trustInfo.tooltip}
-          className="inline-flex items-center gap-1 text-[10.5px] font-semibold text-verified"
+          className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-full bg-verified-soft text-verified text-[10.5px] font-semibold whitespace-nowrap"
         >
-          <ShieldCheck className="w-3.5 h-3.5 shrink-0" />
+          <ShieldCheck className="w-3 h-3 shrink-0" />
+          <span className="sm:hidden">ทางการ</span>
           <span className="hidden sm:inline">{trustInfo.shortLabel}</span>
         </span>
       );
@@ -171,7 +174,7 @@ export const NewsCard: React.FC<NewsCardProps> = ({
       <span
         data-trust-tier={trustInfo.tier}
         title={trustInfo.tooltip}
-        className="inline-flex items-center gap-1 text-[10.5px] font-medium text-ink-muted"
+        className="inline-flex items-center gap-1 text-[10.5px] font-medium text-ink-muted whitespace-nowrap"
       >
         <Newspaper className="w-3.5 h-3.5 shrink-0" />
         <span className="hidden sm:inline">{trustInfo.shortLabel}</span>
@@ -180,17 +183,11 @@ export const NewsCard: React.FC<NewsCardProps> = ({
   };
 
   // =========================================================================
-  // FEATURED LEAD BRIEFING LAYOUT (2-Column Broadsheet Split when image exists)
+  // FEATURED LEAD BRIEFING LAYOUT (Semantic stretched <a> for Middle-click support)
   // =========================================================================
   if (featured && !isRumor) {
     return (
-      <article
-        role="button"
-        tabIndex={0}
-        onClick={() => onOpenReader(item)}
-        onKeyDown={handleKeyDown}
-        className="group relative rounded-lg text-left cursor-pointer bg-surface border border-rule border-t-2 border-t-editorial hover:border-rule-strong hover:shadow-sm transition-all duration-150 focus:outline-none focus:ring-2 focus:ring-editorial/50 p-5 sm:p-7"
-      >
+      <article className="group relative rounded-lg text-left bg-surface border border-rule border-t-2 border-t-editorial hover:border-rule-strong hover:shadow-sm transition-all duration-150 focus-within:ring-2 focus-within:ring-editorial/50 p-5 sm:p-7">
         <div
           className={`grid grid-cols-1 gap-6 items-center ${
             hasVisibleImage ? 'md:grid-cols-12' : ''
@@ -225,15 +222,11 @@ export const NewsCard: React.FC<NewsCardProps> = ({
                   )}
                 </div>
 
-                <div className="flex items-center gap-1.5 shrink-0">
+                <div className="relative z-10 flex items-center gap-1.5 shrink-0">
                   {renderTrustBadge()}
                   <button
                     type="button"
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      onToggleBookmark(item.id);
-                    }}
-                    onKeyDown={(e) => e.stopPropagation()}
+                    onClick={() => onToggleBookmark(item.id)}
                     aria-pressed={isBookmarked}
                     aria-label={
                       isBookmarked ? 'นำออกจากที่บันทึกไว้' : 'บันทึกข่าวนี้'
@@ -261,7 +254,13 @@ export const NewsCard: React.FC<NewsCardProps> = ({
               <h3
                 className={`thai-headline break-words font-bold text-ink-primary group-hover:text-editorial transition-colors mb-3 ${FEATURED_HEADLINE_SCALE[fontScale]}`}
               >
-                <RichThaiText text={item.title_th} variant="headline" />
+                <a
+                  href={articleHref}
+                  onClick={handleArticleLinkClick}
+                  className="focus:outline-none after:content-[''] after:absolute after:inset-0 after:z-[1]"
+                >
+                  <RichThaiText text={item.title_th} variant="headline" />
+                </a>
               </h3>
 
               <p
@@ -270,7 +269,7 @@ export const NewsCard: React.FC<NewsCardProps> = ({
                 {featuredTeaser}
               </p>
 
-              {/* Inline Key Facts Preview (Top 3 metrics — wraps cleanly at large font scales) */}
+              {/* Inline Key Facts Preview */}
               {item.key_facts && item.key_facts.length > 0 && (
                 <div className="grid grid-cols-1 sm:grid-cols-3 gap-x-5 gap-y-2.5 py-3 mb-4 border-y border-rule/80">
                   {item.key_facts.slice(0, 3).map((fact, idx) => (
@@ -336,7 +335,7 @@ export const NewsCard: React.FC<NewsCardProps> = ({
             </div>
           </div>
 
-          {/* Real Editorial Source Visual (16:9) */}
+          {/* Real Editorial Source Visual (16:9, eager + high priority above the fold) */}
           {hasVisibleImage && (
             <figure className="md:col-span-5 space-y-1.5">
               <div className="aspect-[16/9] w-full rounded-md overflow-hidden border border-rule bg-subtle">
@@ -364,22 +363,18 @@ export const NewsCard: React.FC<NewsCardProps> = ({
   }
 
   // =========================================================================
-  // COMPACT GRID CARD LAYOUT (With Optional 16:9 Source Image or Text-Only)
+  // COMPACT GRID CARD LAYOUT (Semantic stretched <a> for Middle-click support)
   // =========================================================================
   return (
     <article
-      role="button"
-      tabIndex={0}
-      onClick={() => onOpenReader(item)}
-      onKeyDown={handleKeyDown}
-      className={`group relative flex flex-col justify-between rounded-lg overflow-hidden text-left cursor-pointer transition-all duration-150 focus:outline-none focus:ring-2 focus:ring-editorial/50 ${
+      className={`group relative flex flex-col justify-between rounded-lg overflow-hidden text-left transition-all duration-150 focus-within:ring-2 focus-within:ring-editorial/50 ${
         isRumor
           ? 'bg-rumor-surface border border-dashed border-rumor-border hover:border-rumor'
           : 'bg-surface border border-rule hover:border-rule-strong hover:shadow-sm'
       }`}
     >
       <div>
-        {/* Optional Top 16:9 Image Strip (Only rendered when real source image exists & loads) */}
+        {/* Optional Top 16:9 Image Strip */}
         {hasVisibleImage && (
           <div className="aspect-[16/9] w-full overflow-hidden border-b border-rule/80 bg-subtle">
             <img
@@ -432,15 +427,11 @@ export const NewsCard: React.FC<NewsCardProps> = ({
               )}
             </div>
 
-            <div className="flex items-center gap-1.5 shrink-0">
+            <div className="relative z-10 flex items-center gap-1.5 shrink-0">
               {renderTrustBadge()}
               <button
                 type="button"
-                onClick={(e) => {
-                  e.stopPropagation();
-                  onToggleBookmark(item.id);
-                }}
-                onKeyDown={(e) => e.stopPropagation()}
+                onClick={() => onToggleBookmark(item.id)}
                 aria-pressed={isBookmarked}
                 aria-label={
                   isBookmarked ? 'นำออกจากที่บันทึกไว้' : 'บันทึกข่าวนี้'
@@ -465,14 +456,20 @@ export const NewsCard: React.FC<NewsCardProps> = ({
             </div>
           </div>
 
-          {/* Authoritative Headline */}
+          {/* Authoritative Headline (real <a> link stretched across card) */}
           <h3
             className={`thai-headline break-words font-bold text-ink-primary group-hover:text-editorial transition-colors mb-2 ${COMPACT_HEADLINE_SCALE[fontScale]}`}
           >
-            <RichThaiText text={item.title_th} variant="headline" />
+            <a
+              href={articleHref}
+              onClick={handleArticleLinkClick}
+              className="focus:outline-none after:content-[''] after:absolute after:inset-0 after:z-[1]"
+            >
+              <RichThaiText text={item.title_th} variant="headline" />
+            </a>
           </h3>
 
-          {/* Executive TL;DR Preview (clean Thai word boundary + unclamped on xlarge) */}
+          {/* Executive TL;DR Preview */}
           <p
             className={`thai-prose break-words text-ink-secondary ${COMPACT_CLAMP[fontScale]} ${TEASER_SCALE[fontScale]}`}
           >
@@ -481,7 +478,7 @@ export const NewsCard: React.FC<NewsCardProps> = ({
         </div>
       </div>
 
-      {/* Quiet Authoritative Footer (Clean source name, wraps naturally if needed) */}
+      {/* Quiet Authoritative Footer */}
       <div className="px-5 py-3 border-t border-rule/80 flex flex-wrap items-center justify-between gap-2 text-[11px] text-ink-muted">
         <div className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5 min-w-0">
           {sourceSummary && (

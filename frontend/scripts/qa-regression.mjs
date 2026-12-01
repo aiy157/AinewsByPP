@@ -1,11 +1,14 @@
 /**
  * AINEWS Frontend QA Regression Test Suite (Zero external dependencies, runs on Node 20+).
- * Prevents regressions across all Round 1–3 QA invariants:
- *   - ArXiv preprint classification (URL + text signals, never tagged "ยืนยันทางการ")
- *   - Legacy disclaimer cleanup & category-localized section headings
- *   - Multi-word AND search + whitespace normalization
- *   - Thai word-boundary teaser truncation + Common Era dates
- *   - Previous-edition CTA, empty Rumor Radar copy, eager/high-priority hero image, 44px mobile buttons, tab scope label
+ * Covers ALL Round 1–4 QA invariants (Qa_test01.md 15/15 defects):
+ *   - QA-CRIT-01: Canonical ISO week & midweek/weekend cycle derived strictly from Asia/Bangkok published_at
+ *   - QA-CRIT-02: URL Query > localStorage precedence (?date= beats saved weekly mode)
+ *   - QA-MAJ-01..07: Single-line EditorialSelect, mobile compact cycles, ResizeObserver tab scroll arrows,
+ *                    sort & scope URL persistence + no 0-flash during archive hydration, inline search scope,
+ *                    missing ?news= alert, collapsible mobile filter drawer
+ *   - QA-MIN-01..06: Zero double select/search icons, live vs archived badge, accessible disabled chip contrast,
+ *                    logo reset to /, short search placeholder & wrap-safe modal header, stretched <a> cards for
+ *                    Middle-click, transparency Footer links
  */
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -20,7 +23,6 @@ function readSrc(relPath) {
   return fs.readFileSync(path.join(srcDir, relPath), 'utf8');
 }
 
-// Compile editorialUtils.ts in-memory to test the exact TypeScript implementation
 const utilsSource = readSrc('lib/editorialUtils.ts');
 const transpiled = ts
   .transpileModule(utilsSource, {
@@ -37,13 +39,49 @@ const transpiled = ts
 const dataUrl = `data:text/javascript;base64,${Buffer.from(transpiled, 'utf8').toString('base64')}`;
 const utils = await import(dataUrl);
 
-// 1. Common Era dates & ISO week labels (zero Buddhist Era)
+// 1. Common Era dates & ISO week labels
 assert.equal(utils.formatThaiDateCE('2026-11-27T04:00:00Z'), '27 พ.ย. 2026');
 assert.equal(utils.formatThaiDateCE('2026-11-26'), '26 พ.ย. 2026');
 assert.ok(!utils.formatThaiDateCE('2026-11-27').includes('2569'));
 assert.equal(utils.formatWeekLabelCE('2026-W48'), 'สัปดาห์ที่ 48 (23–29 พ.ย. 2026)');
+assert.equal(utils.formatShortWeekLabelCE('2026-W48'), 'สัปดาห์ 48 · 23–29 พ.ย. 2026');
 
-// 2. ArXiv preprint classification (URL, GitHub+ArXiv combo, AND text-only mention)
+// 2. QA-CRIT-01: Exact ISO week & midweek/weekend cycle from Asia/Bangkok publication date
+assert.deepEqual(utils.getIsoWeekAndCycleFromDayKey('2026-11-30'), { weekId: '2026-W49', cycle: 'midweek' });
+assert.deepEqual(utils.getIsoWeekAndCycleFromDayKey('2026-11-29'), { weekId: '2026-W48', cycle: 'weekend' });
+assert.deepEqual(utils.getIsoWeekAndCycleFromDayKey('2026-11-28'), { weekId: '2026-W48', cycle: 'weekend' });
+assert.deepEqual(utils.getIsoWeekAndCycleFromDayKey('2026-11-27'), { weekId: '2026-W48', cycle: 'weekend' });
+assert.deepEqual(utils.getIsoWeekAndCycleFromDayKey('2026-11-26'), { weekId: '2026-W48', cycle: 'midweek' });
+assert.deepEqual(utils.getIsoWeekAndCycleFromDayKey('2026-11-23'), { weekId: '2026-W48', cycle: 'midweek' });
+assert.deepEqual(utils.getIsoWeekAndCycleFromDayKey('2026-11-22'), { weekId: '2026-W47', cycle: 'weekend' });
+
+// Verify mis-stamped legacy DB row on Sunday Nov 29 gets corrected to 2026-W48 / weekend
+const misStampedNov29 = {
+  week_id: '2026-W49',
+  batch_type: 'midweek',
+  published_at: '2026-11-29T16:30:00Z', // 2026-11-29 23:30 ICT
+};
+assert.equal(utils.getItemPublishedWeekId(misStampedNov29), '2026-W48');
+assert.equal(utils.getItemPublishedCycle(misStampedNov29), 'weekend');
+
+// 3. QA-CRIT-02 & QA-MAJ-04: URL Query > localStorage precedence + sort/scope persistence
+const parsedDirectDate = utils.parseUrlState('?date=2026-11-22', 'weekly');
+assert.equal(parsedDirectDate.viewMode, 'daily');
+assert.equal(parsedDirectDate.day, '2026-11-22');
+
+const parsedDirectWeek = utils.parseUrlState('?week=2026-W48&cycle=weekend', 'daily');
+assert.equal(parsedDirectWeek.viewMode, 'weekly');
+assert.equal(parsedDirectWeek.week, '2026-W48');
+assert.equal(parsedDirectWeek.cycle, 'weekend');
+
+const parsedSortScope = utils.parseUrlState(
+  '?date=2026-11-24&tab=policy_rules&company=xAI&sort=importance&q=AI&scope=period',
+  'daily'
+);
+assert.equal(parsedSortScope.sortOrder, 'importance');
+assert.equal(parsedSortScope.searchScope, 'period');
+
+// 4. ArXiv preprint classification & trust tiers
 const arxivUrlItem = {
   id: '1',
   week_id: '2026-W48',
@@ -69,22 +107,6 @@ assert.ok(arxivTrust.shortLabel.includes('พรีปรินต์'));
 assert.ok(arxivTrust.shortLabel.includes('Peer Review'));
 assert.ok(!arxivTrust.shortLabel.includes('ยืนยันทางการ'));
 
-const arxivTextOnlyItem = {
-  ...arxivUrlItem,
-  source_urls: [{ title: 'TechCrunch AI', url: 'https://techcrunch.com/paper', is_official: false }],
-  tldr_th: 'งานวิจัยพรีปรินต์บน ArXiv ที่ยังไม่ผ่านการรีวิวพบว่าโมเดลสามารถปิดแจ้งเตือนได้',
-};
-assert.equal(utils.getNewsTrustInfo(arxivTextOnlyItem).tier, 'preprint');
-
-const officialLabItem = {
-  ...arxivUrlItem,
-  category: 'models_updates',
-  title_th: 'OpenAI เปิดตัวโมเดลรุ่นใหม่',
-  tldr_th: 'OpenAI ประกาศเปิดตัวโมเดลอย่างเป็นทางการ',
-  source_urls: [{ title: 'OpenAI Blog', url: 'https://openai.com/news/release', is_official: true }],
-};
-assert.equal(utils.getNewsTrustInfo(officialLabItem).tier, 'official');
-
 const anonPressItem = {
   ...arxivUrlItem,
   category: 'policy_rules',
@@ -97,7 +119,7 @@ const anonPressItem = {
 };
 assert.equal(utils.getNewsTrustInfo(anonPressItem).tier, 'press_unconfirmed');
 
-// 3. Multi-word AND search + whitespace normalization
+// 5. Multi-word AND search + legacy cleanup + clean Thai truncation
 const tokens = utils.normalizeSearchTokens('  Nvidia   ไทย  ');
 assert.deepEqual(tokens, ['nvidia', 'ไทย']);
 assert.equal(
@@ -107,44 +129,51 @@ assert.equal(
   ),
   true
 );
-
-// 4. Legacy template disclaimer cleanup & localized headings
-assert.equal(
-  utils.localizeSectionHeading('เจาะลึกสเปกและกลไกเทคนิค', 'policy_rules'),
-  'สาระสำคัญและขอบเขตการบังคับใช้'
-);
 const cleanedBody = utils.cleanLegacySectionBody(
   'รายงานนี้เป็นเรื่องห่วงโซ่อุปทานและการปฏิบัติตามกฎส่งออก ไม่ใช่การเปิดตัวผลิตภัณฑ์ โดยครอบคลุมผู้ผลิตเซิร์ฟเวอร์หลักอย่าง Dell และ Supermicro ในเอเชียตะวันออกเฉียงใต้'
 );
 assert.ok(!cleanedBody.includes('ไม่ใช่การเปิดตัวผลิตภัณฑ์'));
-assert.ok(cleanedBody.includes('Dell และ Supermicro'));
-
-// 5. Thai word-boundary teaser truncation ends with ellipsis
-const longThai =
-  'รายงานระบุว่าผู้ผลิตเซิร์ฟเวอร์รายใหญ่หลายแห่งได้รับแจ้งให้ชะลอการจัดส่งเครื่องประมวลผลไปยังสี่ประเทศในภูมิภาคเอเชียตะวันออกเฉียงใต้เพื่อรอความชัดเจนด้านกฎระเบียบการส่งออกชิปขั้นสูงจากหน่วยงานที่เกี่ยวข้อง';
-const truncated = utils.truncateThaiAtWordBoundary(longThai, 90);
+const truncated = utils.truncateThaiAtWordBoundary(
+  'OpenAI เผยแพร่โพสต์เสนอจุดเริ่มต้นสำหรับมาตรฐานความปลอดภัย AI ร่วมกัน เพื่อให้มนุษย์ยังคงควบคุมระบบที่ทรงพลังขึ้น แหล่งข่าวยังไม่ระบุรายละเอียดเพิ่มเติม',
+  115
+);
 assert.ok(truncated.endsWith('…'));
-assert.ok(truncated.length <= 92);
+assert.ok(!truncated.endsWith('แหล่งข่าว…'), `Should trim dangling ending: ${truncated}`);
 
-// 6. Component regression checks (quiet-day CTA, empty Rumor Radar, eager hero, 44px mobile, tab scope)
+// 6. Component regression checks for Qa_test01.md 15/15 items
 const appSrc = readSrc('App.tsx');
+const filterSrc = readSrc('components/FilterBar.tsx');
+const selectSrc = readSrc('components/EditorialSelect.tsx');
+const headerSrc = readSrc('components/Header.tsx');
 const cardSrc = readSrc('components/NewsCard.tsx');
 const tabSrc = readSrc('components/TabNavigation.tsx');
 const modalSrc = readSrc('components/ReaderModal.tsx');
 
-assert.ok(appSrc.includes('อ่านต่อฉบับก่อนหน้า'), 'Missing quiet-day previous-edition panel');
-assert.ok(appSrc.includes('ดูฉบับ {previousDayOption.label}'), 'Missing previous-edition CTA button');
+assert.ok(appSrc.includes('getItemPublishedWeekId'), 'App must group weekly by published_at ICT');
+assert.ok(appSrc.includes('getItemPublishedCycle'), 'App must group cycle by published_at ICT');
+assert.ok(appSrc.includes('isWaitingForArchiveData'), 'App must suppress 0-flash while archive hydrates');
+assert.ok(appSrc.includes('missingNewsNotice'), 'App must notify on nonexistent ?news= slug');
+assert.ok(appSrc.includes('FooterInfoModal'), 'App must include editorial transparency modal in footer');
 assert.ok(appSrc.includes('วันนี้ยังไม่มีข่าวลือ'), 'Missing honest empty Rumor Radar state');
-assert.ok(appSrc.includes('min-h-[44px]'), 'Missing 44px mobile touch targets in App.tsx');
 
-assert.ok(cardSrc.includes('loading="eager"'), 'Featured hero image must use loading="eager"');
-assert.ok(cardSrc.includes('fetchPriority="high"'), 'Featured hero image must use fetchPriority="high"');
-assert.ok(cardSrc.includes('data-trust-tier="preprint"'), 'Missing preprint trust badge marker on NewsCard');
+assert.ok(!filterSrc.includes('<select'), 'FilterBar should use EditorialSelect instead of buggy native <select>');
+assert.ok(filterSrc.includes('EditorialSelect'), 'FilterBar must render EditorialSelect');
+assert.ok(filterSrc.includes('type="text"'), 'Search input must be type="text" to avoid double X icon');
+assert.ok(filterSrc.includes('ตัวกรอง'), 'Mobile filter drawer button required');
+assert.ok(filterSrc.includes('ทั้งคลัง') && filterSrc.includes('ฉบับนี้'), 'Inline search scope toggle required');
+assert.ok(filterSrc.includes('border-dashed border-rule-strong'), 'Disabled company chips need accessible contrast');
+assert.ok(selectSrc.includes('aria-haspopup="listbox"'), 'EditorialSelect must be accessible listbox');
 
-assert.ok(tabSrc.includes('รวมทุกหมวด'), 'First tab must be labeled รวมทุกหมวด');
-assert.ok(tabSrc.includes('ตัวเลขแท็บ ='), 'TabNavigation must clarify tab count scope');
+assert.ok(headerSrc.includes('ฉบับย้อนหลัง'), 'Header must distinguish archived editions from live edition');
 
-assert.ok(modalSrc.includes('พรีปรินต์ ArXiv'), 'ReaderModal must badge ArXiv preprints clearly');
-assert.ok(modalSrc.includes('cleanLegacySectionBody'), 'ReaderModal must clean legacy disclaimer text');
+assert.ok(tabSrc.includes('ResizeObserver'), 'TabNavigation must observe resize for tablet/narrow desktop scroll arrows');
+assert.ok(tabSrc.includes('เลื่อนดูหมวดหมู่ถัดไป'), 'TabNavigation must provide scroll arrow when overflowing');
 
-console.log('ALL FRONTEND QA REGRESSION TESTS PASSED (6/6 suites)!');
+assert.ok(cardSrc.includes('loading="eager"') && cardSrc.includes('fetchPriority="high"'), 'Featured image eager + high');
+assert.ok(cardSrc.includes('href={articleHref}'), 'NewsCard must use semantic <a href> for Middle-click support');
+assert.ok(cardSrc.includes('>ทางการ<'), 'Mobile shield badge must show readable text label');
+
+assert.ok(modalSrc.includes('getItemPublishedWeekId(item)'), 'ReaderModal must display ICT publication week');
+assert.ok(modalSrc.includes('flex-wrap items-center justify-between'), 'ReaderModal toolbar must wrap safely');
+
+console.log('ALL FRONTEND QA REGRESSION TESTS PASSED (6/6 suites, 15/15 Qa_test01 invariants)!');

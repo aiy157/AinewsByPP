@@ -25,6 +25,7 @@ import {
   cleanLegacySectionBody,
   formatThaiDateCE,
   formatWeekLabelCE,
+  getItemPublishedWeekId,
   getNewsTrustInfo,
   isEmptyTemplateFillerBody,
   isPreprintSource,
@@ -328,38 +329,38 @@ export const ReaderModal: React.FC<ReaderModalProps> = ({
         }`}
         onClick={(e) => e.stopPropagation()}
       >
-        {/* Sticky Minimal Reader Toolbar */}
-        <div className="shrink-0 px-3 sm:px-8 py-2.5 sm:py-3 border-b border-rule flex items-center justify-between gap-2 sm:gap-3 bg-surface/95 backdrop-blur">
-          <div className="flex items-center gap-2 text-xs min-w-0 flex-1">
+        {/* Sticky Minimal Reader Toolbar (wrap-safe so long category & preprint badge never clip) */}
+        <div className="shrink-0 px-3 sm:px-8 py-2.5 sm:py-3 border-b border-rule flex flex-wrap items-center justify-between gap-2 sm:gap-3 bg-surface/95 backdrop-blur">
+          <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs min-w-0">
             {isRumor ? (
-              <span className="inline-flex items-center gap-1.5 font-bold text-rumor min-w-0">
+              <span className="inline-flex items-center gap-1.5 font-bold text-rumor">
                 <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
-                <span className="truncate">
-                  Rumor Radar · ยังไม่ยืนยันทางการ
-                </span>
+                <span>Rumor Radar · ยังไม่ยืนยันทางการ</span>
               </span>
             ) : (
-              <span
-                data-trust-tier={trustInfo.tier}
-                title={trustInfo.tooltip}
-                className="inline-flex items-center gap-1.5 font-semibold min-w-0"
-              >
-                {trustInfo.tier === 'official' ? (
-                  <ShieldCheck className="w-3.5 h-3.5 shrink-0 text-verified" />
-                ) : trustInfo.tier === 'preprint' ? (
-                  <BookOpen className="w-3.5 h-3.5 shrink-0 text-editorial" />
-                ) : trustInfo.tier === 'press_unconfirmed' ? (
-                  <AlertTriangle className="w-3.5 h-3.5 shrink-0 text-rumor" />
-                ) : (
-                  <Newspaper className="w-3.5 h-3.5 shrink-0 text-ink-muted" />
-                )}
-                <span className="text-editorial truncate">{categoryLabel}</span>
+              <>
+                <span
+                  data-trust-tier={trustInfo.tier}
+                  title={trustInfo.tooltip}
+                  className="inline-flex items-center gap-1.5 font-semibold"
+                >
+                  {trustInfo.tier === 'official' ? (
+                    <ShieldCheck className="w-3.5 h-3.5 shrink-0 text-verified" />
+                  ) : trustInfo.tier === 'preprint' ? (
+                    <BookOpen className="w-3.5 h-3.5 shrink-0 text-editorial" />
+                  ) : trustInfo.tier === 'press_unconfirmed' ? (
+                    <AlertTriangle className="w-3.5 h-3.5 shrink-0 text-rumor" />
+                  ) : (
+                    <Newspaper className="w-3.5 h-3.5 shrink-0 text-ink-muted" />
+                  )}
+                  <span className="text-editorial">{categoryLabel}</span>
+                </span>
                 {trustInfo.tier === 'preprint' && (
-                  <span className="hidden md:inline-flex items-center px-2 py-0.5 rounded-full border border-editorial/25 bg-editorial-soft text-editorial text-[10.5px] font-semibold shrink-0">
+                  <span className="inline-flex items-center px-2 py-0.5 rounded-full border border-editorial/25 bg-editorial-soft text-editorial text-[10.5px] font-semibold">
                     {trustInfo.shortLabel}
                   </span>
                 )}
-              </span>
+              </>
             )}
           </div>
 
@@ -503,7 +504,7 @@ export const ReaderModal: React.FC<ReaderModalProps> = ({
             <span aria-hidden="true" className="text-rule-strong">
               /
             </span>
-            <span>{formatWeekLabelCE(item.week_id)}</span>
+            <span>{formatWeekLabelCE(getItemPublishedWeekId(item))}</span>
             {!isRumor && (
               <>
                 <span aria-hidden="true" className="text-rule-strong">

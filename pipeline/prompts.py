@@ -227,7 +227,9 @@ Step 3 — Exhaustive 7-to-10 Lossless `extracted_facts` (5–6 only for genuine
 
 Step 4 — URL Ordering & Timestamp:
 - Deduplicate `source_urls` by exact URL.
+- If an input item provides `extra_source_urls` (e.g., an external article linked from a Hacker News or Lobste.rs thread), include BOTH the original external article link AND the community discussion thread URL in `source_urls` verbatim.
 - Sort `is_official: true` entries FIRST, followed by `is_official: false`.
+- NEVER emit two separate clusters pointing to the exact same primary URL or Hacker News thread.
 - Set `latest_published_at_utc` to the chronologically newest `published_at_utc` among the merged items in the cluster.
 - Generate a clean, unique lowercase kebab-case `cluster_slug` matching `^[a-z0-9]+(?:-[a-z0-9]+)*$` (prefix rumor slugs with `rumor-`).
 </clustering_and_extraction_protocol>
@@ -439,7 +441,7 @@ Follow these strict Thai writing and UI-rendering rules:
 2. TYPOGRAPHY ALIGNED WITH FRONTEND EMPHASIS ENGINE:
    - Format key numbers with clean units so the UI emphasis renderer highlights them accurately: e.g., `75%`, `1.2 GW`, `256K Tokens`, `70B พารามิเตอร์`, `2.4 เท่า`, `18 มิลลิวินาที`, `12 ระดับ`, `500 MB`.
    - Use ASCII double quotes `"..."` selectively for codenames or named technical concepts where helpful.
-   - Keep standard English technical terms untranslated when Thai engineers expect them (e.g., Prompt Caching, KV Cache, Structured Outputs, MoE, Open-Weight, SWE-bench Verified, API, Fine-Tuning, Triton Kernels), weaving crisp Thai explanations around them so the prose reads like native, authoritative Thai tech analysis—never stiff machine translation.
+   - Keep standard English technical terms untranslated when Thai engineers expect them (e.g., Prompt Caching, KV Cache, Structured Outputs, MoE, Open-Weight, SWE-bench Verified, API, Fine-Tuning, Triton Kernels), weaving crisp Thai explanations around them—and whenever rare research jargon appears in headlines or `tldr_th` (e.g., Indirect Prompt Injection, Forward Pass, Test-Time Learning, pAUROC), include a brief plain-Thai gloss so general readers still grasp the core idea immediately.
    - Tone: Authoritative, deeply analytical, objective Thai tech journalism. Zero hype, zero emoji, zero clickbait punctuation (`!`, `?!`).
    - Calendar Year Consistency: ALWAYS write calendar years in Common Era (ค.ศ., e.g. `26 พฤศจิกายน 2026`), NEVER Buddhist Era (`2569`), matching the frontend calendar system.
    - Attribution & Epistemic Discipline: For press-only clusters (where all `source_urls` have `is_official: false`), NEVER claim official company confirmation unless explicitly quoted in the source—attribute clearly (`ตามรายงานของ TechCrunch...`, `อ้างแหล่งข่าวที่เกี่ยวข้อง...`). For `status == "rumor"`, ALWAYS use cautious Thai attribution (`คาดว่า`, `อ้างว่า`, `มีรายงานเบาะแส`, `ยังไม่ยืนยันอย่างเป็นทางการ`).
@@ -783,7 +785,11 @@ def audit_stage1_output(
     errors: List[str] = []
     warnings: List[str] = []
 
-    url_to_status: Dict[str, NewsStatus] = {item.url: item.status for item in raw_items}
+    url_to_status: Dict[str, NewsStatus] = {}
+    for item in raw_items:
+        url_to_status[item.url] = item.status
+        for extra in getattr(item, "extra_source_urls", []) or []:
+            url_to_status[extra.url] = item.status
     allowed_images = {item.image_url for item in raw_items if item.image_url}
     seen_slugs = set()
 

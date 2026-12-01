@@ -5,10 +5,11 @@ import {
   BookOpen,
   Calendar,
   Inbox,
+  Newspaper,
   RefreshCw,
   Search,
   ShieldCheck,
-  Newspaper,
+  X,
 } from 'lucide-react';
 import {
   ALL_COMPANIES,
@@ -26,15 +27,21 @@ import {
   fetchRemainingArchiveItems,
 } from './lib/supabase';
 import {
+  buildArticleHref,
   buildUrlFromState,
+  formatShortWeekLabelCE,
   formatThaiDateCE,
   formatWeekLabelCE,
+  getIsoWeekAndCycleFromDayKey,
+  getItemPublishedCycle,
   getItemPublishedDay,
+  getItemPublishedWeekId,
   getNewsTrustInfo,
   matchesSearchTokens,
   normalizeSearchTokens,
   parseTimestamp,
   parseUrlState,
+  SearchScope,
 } from './lib/editorialUtils';
 import { Header } from './components/Header';
 import { FilterBar, WeekOption } from './components/FilterBar';
@@ -42,6 +49,7 @@ import { TabNavigation } from './components/TabNavigation';
 import { FontScale, NewsCard } from './components/NewsCard';
 import { ReaderModal } from './components/ReaderModal';
 import { BroadsheetSkeleton } from './components/BroadsheetSkeleton';
+import { FooterInfoModal, FooterInfoTab } from './components/FooterInfoModal';
 
 function safeGetStorage(key: string): string | null {
   try {
@@ -59,10 +67,8 @@ function safeSetStorage(key: string, value: string): void {
   }
 }
 
-type SearchScope = 'all' | 'period';
-
 export const App: React.FC = () => {
-  // Parse initial URL state once (allows direct links, refresh persistence & Back button)
+  // Parse initial URL state once: URL Query > localStorage > Default
   const initialUrlState = useMemo(() => {
     const savedMode = safeGetStorage('ainews_view_mode');
     const fallbackMode: ViewMode =
@@ -87,7 +93,7 @@ export const App: React.FC = () => {
     }
   }, [isDark]);
 
-  // 2. Reading Preferences & Bookmarks (validated & safely persisted)
+  // 2. Reading Preferences & Bookmarks
   const [fontScale, setFontScale] = useState<FontScale>(() => {
     const saved = safeGetStorage('ainews_font_scale');
     return saved === 'normal' || saved === 'large' || saved === 'xlarge'
@@ -102,6 +108,12 @@ export const App: React.FC = () => {
   const [readerItem, setReaderItem] = useState<NewsItem | null>(null);
   const [pendingNewsSlug, setPendingNewsSlug] = useState<string | null>(
     initialUrlState.newsSlug
+  );
+  const [missingNewsNotice, setMissingNewsNotice] = useState<string | null>(
+    null
+  );
+  const [footerInfoTab, setFooterInfoTab] = useState<FooterInfoTab | null>(
+    null
   );
   const [showOnlyBookmarked, setShowOnlyBookmarked] = useState<boolean>(
     initialUrlState.saved
@@ -132,26 +144,33 @@ export const App: React.FC = () => {
   // 3. Data State (2-Phase Progressive Fetch: fast initial edition + silent archive hydration)
   const [allNews, setAllNews] = useState<NewsItem[]>([]);
   const [dataSource, setDataSource] = useState<'supabase' | 'mock'>('mock');
-  const [statusNotice, setStatusNotice] = useState<string | undefined>(undefined);
+  const [statusNotice, setStatusNotice] = useState<string | undefined>(
+    undefined
+  );
   const [loading, setLoading] = useState<boolean>(true);
   const [archiveHydrating, setArchiveHydrating] = useState<boolean>(false);
 
-  // 4. Filter, Search & Tab States (URL-synchronized)
+  // 4. Filter, Search, Sort & Tab States (URL-synchronized)
   const [viewMode, setViewMode] = useState<ViewMode>(initialUrlState.viewMode);
   const [selectedDay, setSelectedDay] = useState<string>(initialUrlState.day);
-  const [selectedWeek, setSelectedWeek] = useState<string>(initialUrlState.week);
+  const [selectedWeek, setSelectedWeek] = useState<string>(
+    initialUrlState.week
+  );
   const [selectedCycle, setSelectedCycle] = useState<CycleFilter>(
     initialUrlState.cycle
   );
-  const [sortOrder, setSortOrder] = useState<SortOrder>('latest');
+  const [sortOrder, setSortOrder] = useState<SortOrder>(
+    initialUrlState.sortOrder
+  );
   const [selectedCompany, setSelectedCompany] = useState<CompanyTag | 'ALL'>(
     initialUrlState.company
   );
   const [searchQuery, setSearchQuery] = useState<string>(initialUrlState.q);
-  const [searchScope, setSearchScope] = useState<SearchScope>('all');
+  const [searchScope, setSearchScope] = useState<SearchScope>(
+    initialUrlState.searchScope
+  );
   const [activeTab, setActiveTab] = useState<PageTabId>(initialUrlState.tab);
 
-  // Tracks how the next URL sync should mutate browser history
   const navSourceRef = useRef<'init' | 'push' | 'replace' | 'pop'>('init');
   const loadGenRef = useRef<number>(0);
 
@@ -179,14 +198,14 @@ export const App: React.FC = () => {
     if (initialDays.length > 0) {
       setSelectedDay((prev) => {
         if (prev && initialDays.includes(prev)) return prev;
-        // Keep an explicit URL-requested archive date until Stage B finishes hydrating
+        // Preserve URL-requested older date while Phase-2 archive is hydrating
         if (prev && initial.hasMoreArchive) return prev;
         return initialDays[0];
       });
     }
 
     const initialWeeks = Array.from(
-      new Set(initial.items.map((i) => i.week_id))
+      new Set(initial.items.map((i) => getItemPublishedWeekId(i)).filter(Boolean))
     )
       .sort()
       .reverse();
@@ -227,7 +246,7 @@ export const App: React.FC = () => {
     void loadData();
   }, [loadData]);
 
-  // Derived Day & Week lists (100% grounded in published_at / Common Era)
+  // Derived Day & Week lists — 100% grounded in published_at in Asia/Bangkok (single source of truth)
   const availableDays = useMemo<DayOption[]>(() => {
     const countMap = new Map<string, number>();
     for (const item of allNews) {
@@ -247,14 +266,16 @@ export const App: React.FC = () => {
   const availableWeeks = useMemo<WeekOption[]>(() => {
     const countMap = new Map<string, number>();
     for (const item of allNews) {
-      if (!item.week_id) continue;
-      countMap.set(item.week_id, (countMap.get(item.week_id) ?? 0) + 1);
+      const weekId = getItemPublishedWeekId(item);
+      if (!weekId) continue;
+      countMap.set(weekId, (countMap.get(weekId) ?? 0) + 1);
     }
     return Array.from(countMap.entries())
       .sort((a, b) => b[0].localeCompare(a[0]))
       .map(([id, count]) => ({
         id,
         label: formatWeekLabelCE(id),
+        shortLabel: formatShortWeekLabelCE(id),
         count,
       }));
   }, [allNews]);
@@ -277,9 +298,16 @@ export const App: React.FC = () => {
         setSelectedWeek(availableWeeks[0].id);
       }
     }
-  }, [loading, archiveHydrating, availableDays, availableWeeks, selectedDay, selectedWeek]);
+  }, [
+    loading,
+    archiveHydrating,
+    availableDays,
+    availableWeeks,
+    selectedDay,
+    selectedWeek,
+  ]);
 
-  // Open deep-linked article (?news=<slug>) as soon as it arrives in initial or archive fetch
+  // Open deep-linked article (?news=<slug>) or show clear notice & clean URL if invalid
   useEffect(() => {
     if (!pendingNewsSlug || allNews.length === 0) return;
     const match = allNews.find(
@@ -288,9 +316,13 @@ export const App: React.FC = () => {
     );
     if (match) {
       setReaderItem(match);
+      setMissingNewsNotice(null);
       setPendingNewsSlug(null);
     } else if (!loading && !archiveHydrating) {
-      // Slug no longer exists; clear pending state
+      setMissingNewsNotice(
+        'ไม่พบบทความตามลิงก์ที่ระบุ หรือบทความอาจถูกนำออกจากระบบแล้ว'
+      );
+      navSourceRef.current = 'replace';
       setPendingNewsSlug(null);
     }
   }, [pendingNewsSlug, allNews, loading, archiveHydrating]);
@@ -312,6 +344,8 @@ export const App: React.FC = () => {
         setSelectedWeek(latestWeek);
       }
       setSelectedCycle(parsed.cycle);
+      setSortOrder(parsed.sortOrder);
+      setSearchScope(parsed.searchScope);
       setActiveTab(parsed.tab);
       setSelectedCompany(parsed.company);
       setSearchQuery(parsed.q);
@@ -346,6 +380,8 @@ export const App: React.FC = () => {
         day: selectedDay,
         week: selectedWeek,
         cycle: selectedCycle,
+        sortOrder,
+        searchScope,
         tab: activeTab,
         company: selectedCompany,
         q: searchQuery,
@@ -376,6 +412,8 @@ export const App: React.FC = () => {
     selectedDay,
     selectedWeek,
     selectedCycle,
+    sortOrder,
+    searchScope,
     activeTab,
     selectedCompany,
     searchQuery,
@@ -386,21 +424,19 @@ export const App: React.FC = () => {
     latestWeek,
   ]);
 
-  // Navigation action wrappers that push clean history entries
+  // Navigation action wrappers
   const handleSelectViewMode = useCallback(
     (mode: ViewMode) => {
       navSourceRef.current = 'push';
       if (mode === 'weekly' && selectedDay) {
-        const match = allNews.find(
-          (item) => getItemPublishedDay(item) === selectedDay
-        );
-        if (match?.week_id) {
-          setSelectedWeek(match.week_id);
+        const weekFromDay = getIsoWeekAndCycleFromDayKey(selectedDay)?.weekId;
+        if (weekFromDay && availableWeeks.some((w) => w.id === weekFromDay)) {
+          setSelectedWeek(weekFromDay);
         }
       }
       setViewMode(mode);
     },
-    [allNews, selectedDay]
+    [availableWeeks, selectedDay]
   );
 
   const handleSelectDay = useCallback((day: string) => {
@@ -416,6 +452,16 @@ export const App: React.FC = () => {
   const handleSelectCycle = useCallback((cycle: CycleFilter) => {
     navSourceRef.current = 'push';
     setSelectedCycle(cycle);
+  }, []);
+
+  const handleSelectSortOrder = useCallback((order: SortOrder) => {
+    navSourceRef.current = 'push';
+    setSortOrder(order);
+  }, []);
+
+  const handleSelectSearchScope = useCallback((scope: SearchScope) => {
+    navSourceRef.current = 'push';
+    setSearchScope(scope);
   }, []);
 
   const handleSelectTab = useCallback((tab: PageTabId) => {
@@ -438,7 +484,6 @@ export const App: React.FC = () => {
     setShowOnlyBookmarked((prev) => {
       const next = !prev;
       if (next) {
-        // Always start Saved Bookmarks on overview + ALL companies so saved items are immediately visible
         setActiveTab('overview');
         setSelectedCompany('ALL');
       }
@@ -449,6 +494,7 @@ export const App: React.FC = () => {
   const handleOpenReader = useCallback((item: NewsItem) => {
     navSourceRef.current = 'push';
     setPendingNewsSlug(null);
+    setMissingNewsNotice(null);
     setReaderItem(item);
   }, []);
 
@@ -480,10 +526,9 @@ export const App: React.FC = () => {
     isSearchActive && searchScope === 'all' && !showOnlyBookmarked;
 
   // ============================================================================
-  // SINGLE SOURCE OF TRUTH FILTERING & COUNTS
+  // SINGLE SOURCE OF TRUTH FILTERING & COUNTS (100% Asia/Bangkok published_at)
   // ============================================================================
 
-  // Step 1: Scope by Saved / Global Search / Daily (published_at) / Weekly
   const itemsInCurrentScope = useMemo(() => {
     return allNews.filter((item) => {
       if (showOnlyBookmarked) {
@@ -494,8 +539,13 @@ export const App: React.FC = () => {
             return false;
           }
         } else {
-          if (selectedWeek && item.week_id !== selectedWeek) return false;
-          if (selectedCycle !== 'all' && item.batch_type !== selectedCycle) {
+          if (selectedWeek && getItemPublishedWeekId(item) !== selectedWeek) {
+            return false;
+          }
+          if (
+            selectedCycle !== 'all' &&
+            getItemPublishedCycle(item) !== selectedCycle
+          ) {
             return false;
           }
         }
@@ -520,7 +570,6 @@ export const App: React.FC = () => {
     searchTokens,
   ]);
 
-  // Step 2: Company chip counts scoped to the ACTIVE TAB so chip numbers ALWAYS match the rendered view
   const itemsInScopeForActiveTab = useMemo(() => {
     if (activeTab === 'overview') return itemsInCurrentScope;
     if (activeTab === 'rumor_radar') {
@@ -546,7 +595,6 @@ export const App: React.FC = () => {
     return counts;
   }, [itemsInScopeForActiveTab]);
 
-  // Step 3: Apply company filter & deterministic sort
   const filteredAndSortedItems = useMemo(() => {
     const matched = itemsInCurrentScope.filter((item) => {
       if (selectedCompany === 'ALL') return true;
@@ -577,7 +625,6 @@ export const App: React.FC = () => {
     [filteredAndSortedItems]
   );
 
-  // Tab counts derived from the exact company-filtered pool
   const tabCounts = useMemo<Record<PageTabId, number>>(() => {
     return {
       overview: filteredAndSortedItems.length,
@@ -608,16 +655,13 @@ export const App: React.FC = () => {
     );
   }, [verifiedItems, activeVerifiedCategoryMeta]);
 
-  // Exact counts of cards currently rendered on screen (used by Header summary)
   const visibleVerifiedCount = activeVerifiedCategoryMeta
     ? currentTabVerifiedItems.length
     : activeTab === 'rumor_radar'
     ? 0
     : verifiedItems.length;
 
-  const visibleRumorCount = activeVerifiedCategoryMeta
-    ? 0
-    : rumorItems.length;
+  const visibleRumorCount = activeVerifiedCategoryMeta ? 0 : rumorItems.length;
 
   const isFilteredSummary =
     activeTab !== 'overview' ||
@@ -625,7 +669,27 @@ export const App: React.FC = () => {
     isSearchActive ||
     showOnlyBookmarked;
 
-  // Anchor "ใหม่" badge globally to the newest published day when browsing multi-day views
+  // Prevent flashing "พบ 0 รายการ" or wrong latest date while Phase-2 archive is hydrating a deep-linked older date/week/search
+  const isWaitingForArchiveData =
+    archiveHydrating &&
+    !showOnlyBookmarked &&
+    ((viewMode === 'daily' &&
+      Boolean(selectedDay) &&
+      !availableDays.some((d) => d.key === selectedDay)) ||
+      (viewMode === 'weekly' &&
+        Boolean(selectedWeek) &&
+        !availableWeeks.some((w) => w.id === selectedWeek)) ||
+      (isSearchActive && visibleVerifiedCount + visibleRumorCount === 0));
+
+  const isEffectiveLoading = loading || isWaitingForArchiveData;
+
+  const isViewingLatestEdition =
+    !showOnlyBookmarked &&
+    !isGlobalSearchActive &&
+    (viewMode === 'daily'
+      ? !selectedDay || selectedDay === latestDay
+      : !selectedWeek || selectedWeek === latestWeek);
+
   const hasMultipleGlobalDays = availableDays.length > 1;
   const isItemInLatestDay = (item: NewsItem): boolean =>
     (viewMode === 'weekly' || showOnlyBookmarked || isGlobalSearchActive) &&
@@ -638,8 +702,6 @@ export const App: React.FC = () => {
     [leadVerifiedStory]
   );
 
-  // Quiet-day continuation helper: when a daily edition has < 3 stories, surface a crisp
-  // CTA & quick-jump headline preview to the previous day's full edition without mixing dates/counts
   const previousDayOption = useMemo<DayOption | null>(() => {
     if (availableDays.length < 2) return null;
     const idx = availableDays.findIndex((d) => d.key === selectedDay);
@@ -673,7 +735,6 @@ export const App: React.FC = () => {
     filteredAndSortedItems.length < 3 &&
     Boolean(previousDayOption);
 
-  // Active viewable list matching exact visual render order for Prev/Next in ReaderModal
   const activeViewableList = useMemo(() => {
     if (activeVerifiedCategoryMeta) return currentTabVerifiedItems;
     if (activeTab === 'rumor_radar') return rumorItems;
@@ -717,14 +778,24 @@ export const App: React.FC = () => {
     setSearchScope('all');
   }, []);
 
+  // Clicking logo resets ALL params including date/week/mode/sort cleanly back to "/" (latest edition)
   const handleGoHome = useCallback(() => {
     navSourceRef.current = 'push';
+    setViewMode('daily');
+    if (latestDay) setSelectedDay(latestDay);
+    if (latestWeek) setSelectedWeek(latestWeek);
+    setSelectedCycle('all');
+    setSortOrder('latest');
+    setSearchScope('all');
     setActiveTab('overview');
     setShowOnlyBookmarked(false);
     setSelectedCompany('ALL');
     setSearchQuery('');
+    setReaderItem(null);
+    setPendingNewsSlug(null);
+    setMissingNewsNotice(null);
     window.scrollTo({ top: 0, behavior: 'smooth' });
-  }, []);
+  }, [latestDay, latestWeek]);
 
   const currentPeriodLabel =
     viewMode === 'daily'
@@ -752,7 +823,8 @@ export const App: React.FC = () => {
         isDark={isDark}
         onToggleTheme={() => setIsDark((prev) => !prev)}
         dataSource={dataSource}
-        loading={loading}
+        loading={isEffectiveLoading}
+        isViewingLatestEdition={isViewingLatestEdition}
         visibleVerifiedCount={visibleVerifiedCount}
         visibleRumorCount={visibleRumorCount}
         isFilteredSummary={isFilteredSummary}
@@ -766,12 +838,12 @@ export const App: React.FC = () => {
         onGoHome={handleGoHome}
       />
 
-      {/* Single-Line Broadsheet Section Tabs */}
+      {/* Responsive Broadsheet Section Tabs */}
       <TabNavigation
         activeTab={activeTab}
         onSelectTab={handleSelectTab}
         counts={tabCounts}
-        loading={loading}
+        loading={isEffectiveLoading}
         countScopeNote={
           showOnlyBookmarked
             ? 'ยอดในรายการที่บันทึกไว้'
@@ -784,7 +856,28 @@ export const App: React.FC = () => {
       />
 
       {/* Main Content Container */}
-      <main className="flex-1 max-w-7xl w-full mx-auto px-3 sm:px-6 lg:px-8 py-5 sm:py-6 space-y-5 sm:space-y-6">
+      <main className="flex-1 max-w-7xl w-full mx-auto px-3 sm:px-6 lg:px-8 py-4 sm:py-6 space-y-5 sm:space-y-6">
+        {/* Missing Deep-Linked Article Notice (?news=invalid) */}
+        {missingNewsNotice && (
+          <div
+            role="status"
+            className="px-4 py-2.5 rounded-md bg-rumor-surface border border-rumor-border/70 text-xs text-ink-primary flex items-center justify-between gap-3"
+          >
+            <div className="flex items-center gap-2 min-w-0">
+              <AlertTriangle className="w-4 h-4 text-rumor shrink-0" />
+              <span>{missingNewsNotice}</span>
+            </div>
+            <button
+              type="button"
+              onClick={() => setMissingNewsNotice(null)}
+              aria-label="ปิดการแจ้งเตือน"
+              className="p-1 text-ink-muted hover:text-ink-primary rounded shrink-0"
+            >
+              <X className="w-3.5 h-3.5" />
+            </button>
+          </div>
+        )}
+
         {/* Saved Bookmarks Cross-Edition Banner */}
         {showOnlyBookmarked && (
           <div className="px-4 py-2.5 rounded-md bg-editorial-soft border border-editorial/30 text-xs text-ink-secondary flex flex-wrap items-center justify-between gap-3">
@@ -805,7 +898,7 @@ export const App: React.FC = () => {
           </div>
         )}
 
-        {/* Active Search Scope Indicator Banner */}
+        {/* Active Search Scope Indicator Banner (suppressed from showing 0 while hydrating archive) */}
         {isSearchActive && !showOnlyBookmarked && (
           <div className="px-4 py-2.5 rounded-md bg-surface border border-rule-strong text-xs text-ink-secondary flex flex-wrap items-center justify-between gap-2.5">
             <div className="flex items-center gap-2 min-w-0">
@@ -821,9 +914,21 @@ export const App: React.FC = () => {
                     เฉพาะ<strong className="text-ink-primary">{currentPeriodLabel}</strong>
                   </>
                 )}{' '}
-                — พบ <strong className="text-editorial tabular-nums">{visibleVerifiedCount + visibleRumorCount}</strong> รายการ
-                {archiveHydrating && (
-                  <span className="text-ink-muted ml-1.5">(กำลังโหลดข่าวย้อนหลังเพิ่ม...)</span>
+                {isEffectiveLoading ? (
+                  <span className="text-ink-muted">— กำลังค้นหาในคลังข่าวย้อนหลัง...</span>
+                ) : (
+                  <>
+                    — พบ{' '}
+                    <strong className="text-editorial tabular-nums">
+                      {visibleVerifiedCount + visibleRumorCount}
+                    </strong>{' '}
+                    รายการ
+                    {archiveHydrating && (
+                      <span className="text-ink-muted ml-1.5">
+                        (กำลังโหลดข่าวย้อนหลังเพิ่ม...)
+                      </span>
+                    )}
+                  </>
                 )}
               </span>
             </div>
@@ -831,7 +936,9 @@ export const App: React.FC = () => {
               <button
                 type="button"
                 onClick={() =>
-                  setSearchScope((prev) => (prev === 'all' ? 'period' : 'all'))
+                  handleSelectSearchScope(
+                    searchScope === 'all' ? 'period' : 'all'
+                  )
                 }
                 className="h-8 px-2.5 rounded border border-rule bg-canvas text-ink-primary font-medium hover:border-rule-strong transition-colors"
               >
@@ -865,9 +972,9 @@ export const App: React.FC = () => {
           </div>
         )}
 
-        {/* Streamlined Utility Filter Bar (Daily / Weekly 2-System Switcher) */}
+        {/* Streamlined Utility Filter Bar (Custom Single-Line Dropdown + Mobile Drawer) */}
         <FilterBar
-          loading={loading}
+          loading={isEffectiveLoading}
           archiveHydrating={archiveHydrating}
           showOnlyBookmarked={showOnlyBookmarked}
           isGlobalSearchActive={isGlobalSearchActive}
@@ -882,15 +989,17 @@ export const App: React.FC = () => {
           selectedCycle={selectedCycle}
           onSelectCycle={handleSelectCycle}
           sortOrder={sortOrder}
-          onSelectSortOrder={setSortOrder}
+          onSelectSortOrder={handleSelectSortOrder}
           selectedCompany={selectedCompany}
           onSelectCompany={handleSelectCompany}
           searchQuery={searchQuery}
           onSearchChange={handleSearchChange}
+          searchScope={searchScope}
+          onSearchScopeChange={handleSelectSearchScope}
           companyCounts={companyCounts}
         />
 
-        {loading ? (
+        {isEffectiveLoading ? (
           <BroadsheetSkeleton />
         ) : (
           <>
@@ -913,7 +1022,7 @@ export const App: React.FC = () => {
                     onResetFilters={resetAllFilters}
                     onGoHome={handleGoHome}
                     onSwitchToWeekly={() => handleSelectViewMode('weekly')}
-                    onExpandSearchToAll={() => setSearchScope('all')}
+                    onExpandSearchToAll={() => handleSelectSearchScope('all')}
                     onShowAllBookmarks={() => {
                       navSourceRef.current = 'push';
                       setActiveTab('overview');
@@ -925,7 +1034,6 @@ export const App: React.FC = () => {
                   <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 items-start">
                     {/* Left Primary Column (~75-80% Desktop Width): Verified News */}
                     <div className="lg:col-span-8 xl:col-span-9 space-y-10">
-                      {/* Notice when only Rumor Radar matches the current search/filter */}
                       {verifiedItems.length === 0 && rumorItems.length > 0 && (
                         <div className="p-6 rounded-lg border border-dashed border-rule-strong bg-surface/60 text-center space-y-1.5">
                           <p className="text-sm font-semibold text-ink-primary">
@@ -1092,10 +1200,22 @@ export const App: React.FC = () => {
                                     (c) => c.id === prevItem.category
                                   );
                                   return (
-                                    <button
+                                    <a
                                       key={prevItem.id}
-                                      type="button"
-                                      onClick={() => handleOpenReader(prevItem)}
+                                      href={buildArticleHref(prevItem.cluster_slug)}
+                                      onClick={(e) => {
+                                        if (
+                                          e.metaKey ||
+                                          e.ctrlKey ||
+                                          e.shiftKey ||
+                                          e.altKey ||
+                                          e.button !== 0
+                                        ) {
+                                          return;
+                                        }
+                                        e.preventDefault();
+                                        handleOpenReader(prevItem);
+                                      }}
                                       className="w-full py-2.5 text-left flex items-start justify-between gap-3 group hover:bg-subtle/40 -mx-2 px-2 rounded transition-colors"
                                     >
                                       <div className="min-w-0 space-y-0.5">
@@ -1113,7 +1233,7 @@ export const App: React.FC = () => {
                                         </p>
                                       </div>
                                       <ArrowRight className="w-3.5 h-3.5 text-ink-muted group-hover:text-editorial shrink-0 mt-1 transition-transform group-hover:translate-x-0.5" />
-                                    </button>
+                                    </a>
                                   );
                                 })}
                               </div>
@@ -1123,10 +1243,10 @@ export const App: React.FC = () => {
                       )}
                     </div>
 
-                    {/* Right Isolated Column: Rumor Radar (15% Special Zone) */}
+                    {/* Right Isolated Column: Rumor Radar */}
                     <aside
                       aria-label="Rumor Radar"
-                      className="lg:col-span-4 xl:col-span-3 lg:sticky lg:top-28 space-y-4"
+                      className="lg:col-span-4 xl:col-span-3 lg:sticky lg:top-20 space-y-4"
                     >
                       <div className="pb-2 border-b-2 border-dashed border-rumor-border flex items-center justify-between gap-2">
                         <div className="flex items-center gap-1.5 text-rumor">
@@ -1220,7 +1340,7 @@ export const App: React.FC = () => {
                     onResetFilters={resetAllFilters}
                     onGoHome={handleGoHome}
                     onSwitchToWeekly={() => handleSelectViewMode('weekly')}
-                    onExpandSearchToAll={() => setSearchScope('all')}
+                    onExpandSearchToAll={() => handleSelectSearchScope('all')}
                     onShowAllBookmarks={() => {
                       navSourceRef.current = 'push';
                       setActiveTab('overview');
@@ -1247,7 +1367,7 @@ export const App: React.FC = () => {
             )}
 
             {/* ==============================================================
-                TAB VIEW 3: DEDICATED RUMOR RADAR PAGE (Unified, No Sub-Categories)
+                TAB VIEW 3: DEDICATED RUMOR RADAR PAGE
                ============================================================== */}
             {activeTab === 'rumor_radar' && (
               <section className="space-y-5">
@@ -1282,7 +1402,7 @@ export const App: React.FC = () => {
                     onResetFilters={resetAllFilters}
                     onGoHome={handleGoHome}
                     onSwitchToWeekly={() => handleSelectViewMode('weekly')}
-                    onExpandSearchToAll={() => setSearchScope('all')}
+                    onExpandSearchToAll={() => handleSelectSearchScope('all')}
                     onShowAllBookmarks={() => {
                       navSourceRef.current = 'push';
                       setActiveTab('overview');
@@ -1335,19 +1455,64 @@ export const App: React.FC = () => {
         }}
       />
 
-      {/* Quiet Editorial Colophon Footer */}
+      {/* Editorial Transparency & Corrections Info Modal */}
+      <FooterInfoModal
+        activeSection={footerInfoTab}
+        onClose={() => setFooterInfoTab(null)}
+        onSwitchSection={setFooterInfoTab}
+      />
+
+      {/* Quiet Editorial Colophon Footer with Transparency Links */}
       <footer className="border-t border-rule mt-14 py-6 text-xs text-ink-muted">
-        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 flex flex-col sm:flex-row items-center justify-between gap-2 text-center sm:text-left">
-          <div className="flex items-center gap-2">
+        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 flex flex-col md:flex-row items-center justify-between gap-3 text-center md:text-left">
+          <div className="flex flex-wrap items-center justify-center md:justify-start gap-2">
             <span className="font-masthead font-bold text-ink-primary tracking-tight text-sm">
               AINEWS
             </span>
             <span aria-hidden="true">·</span>
             <span>อัปเดตอัตโนมัติทุกเช้า</span>
+            <span aria-hidden="true" className="hidden sm:inline">
+              ·
+            </span>
+            <span className="hidden sm:inline">
+              สรุปและตรวจสอบแหล่งที่มาอัตโนมัติจากประกาศทางการและสื่อเทคโนโลยีด้าน AI
+            </span>
           </div>
-          <div>
-            สรุปและตรวจสอบแหล่งที่มาอัตโนมัติจากประกาศทางการและสื่อเทคโนโลยีด้าน AI
-          </div>
+
+          <nav
+            aria-label="ข้อมูลความโปร่งใสและการติดต่อ"
+            className="flex flex-wrap items-center justify-center gap-x-4 gap-y-1 shrink-0"
+          >
+            <button
+              type="button"
+              onClick={() => setFooterInfoTab('about')}
+              className="hover:text-ink-primary underline-offset-4 hover:underline transition-colors py-1"
+            >
+              เกี่ยวกับ AINEWS
+            </button>
+            <button
+              type="button"
+              onClick={() => setFooterInfoTab('methodology')}
+              className="hover:text-ink-primary underline-offset-4 hover:underline transition-colors py-1"
+            >
+              แหล่งข่าว & เกณฑ์ตรวจสอบ
+            </button>
+            <button
+              type="button"
+              onClick={() => setFooterInfoTab('corrections')}
+              className="hover:text-ink-primary underline-offset-4 hover:underline transition-colors py-1"
+            >
+              แจ้งแก้ไข / ติดต่อ
+            </button>
+            <a
+              href="https://github.com/aiy157/AinewsByPP/issues"
+              target="_blank"
+              rel="noopener noreferrer"
+              className="hover:text-ink-primary underline-offset-4 hover:underline transition-colors py-1"
+            >
+              GitHub
+            </a>
+          </nav>
         </div>
       </footer>
     </div>

@@ -14,6 +14,7 @@ import re
 from calendar import timegm
 from datetime import datetime
 from typing import Dict, List, Tuple
+from urllib.parse import urlparse
 
 import feedparser
 import httpx
@@ -26,7 +27,7 @@ from pipeline.ingestion.http_safety import (
 )
 from pipeline.ingestion.image_extractor import enrich_missing_images_with_og
 from pipeline.ingestion.reddit_fetcher import fetch_rumor_reddit_items
-from pipeline.schemas import RawScrapedItem
+from pipeline.schemas import RawScrapedItem, SourceUrlItem
 
 logger = logging.getLogger(__name__)
 
@@ -146,9 +147,22 @@ def _fetch_hacker_news_rumors(
 
                     seen_ids.add(obj_id)
                     body_parts = [story_text] if story_text else [title]
-                    if ext_url:
-                        body_parts.append(f"Linked discussion target: {ext_url}")
-                    body_parts.append(f"Hacker News thread: {hn_url}")
+                    extra_links: List[SourceUrlItem] = []
+                    if (
+                        ext_url
+                        and ext_url != hn_url
+                        and validate_public_http_url(ext_url, resolve_dns=False)
+                    ):
+                        ext_host = (urlparse(ext_url).hostname or "").replace("www.", "")
+                        body_parts.append(f"Original linked article: {ext_url}")
+                        extra_links.append(
+                            SourceUrlItem(
+                                title=f"บทความต้นทาง ({ext_host})" if ext_host else "บทความต้นทาง",
+                                url=ext_url,
+                                is_official=False,
+                            )
+                        )
+                    body_parts.append(f"Hacker News discussion thread: {hn_url}")
 
                     signal_tag = "Rumor/Leak Signal" if has_rumor_signal else "Community Buzz"
                     item = RawScrapedItem(
@@ -165,6 +179,7 @@ def _fetch_hacker_news_rumors(
                         published_at_ict=published_ict.isoformat(),
                         raw_content=" | ".join(body_parts),
                         engagement_hint=f"points={points}, comments={comments}, signal={signal_tag}",
+                        extra_source_urls=extra_links,
                     )
                     rank_score = points + (comments * 2) + (300 if has_rumor_signal else 0)
                     matched.append((rank_score, item))
@@ -221,6 +236,21 @@ def _fetch_lobsters_ai_community(
             summary = _clean_text(str(entry.get("summary") or ""), max_chars=1800)
             has_rumor_signal = bool(RUMOR_SIGNAL_REGEX.search(f"{title} {summary}"))
 
+            extra_links: List[SourceUrlItem] = []
+            if (
+                ext_link
+                and ext_link != link
+                and validate_public_http_url(ext_link, resolve_dns=False)
+            ):
+                ext_host = (urlparse(ext_link).hostname or "").replace("www.", "")
+                extra_links.append(
+                    SourceUrlItem(
+                        title=f"บทความต้นทาง ({ext_host})" if ext_host else "บทความต้นทาง",
+                        url=ext_link,
+                        is_official=False,
+                    )
+                )
+
             item = RawScrapedItem(
                 raw_id=_hash_id(f"rumor|lobsters|{link}"),
                 status="rumor",
@@ -233,8 +263,9 @@ def _fetch_lobsters_ai_community(
                 image_credit=None,
                 published_at_utc=published_utc.isoformat(),
                 published_at_ict=published_utc.astimezone(ICT_TZ).isoformat(),
-                raw_content=f"{summary} | Discussed link: {ext_link}" if ext_link else summary,
+                raw_content=f"{summary} | Original linked article: {ext_link}" if ext_link else summary,
                 engagement_hint="community=lobsters, tag=ai",
+                extra_source_urls=extra_links,
             )
             matched.append((180 if has_rumor_signal else 90, item))
 

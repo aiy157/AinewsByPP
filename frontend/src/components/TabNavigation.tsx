@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { AlertTriangle, ChevronRight } from 'lucide-react';
+import { AlertTriangle, ChevronLeft, ChevronRight } from 'lucide-react';
 import { PageTabId } from '../types/news';
 
 interface TabNavigationProps {
@@ -27,24 +27,33 @@ export const TabNavigation: React.FC<TabNavigationProps> = ({
 }) => {
   const isRumorActive = activeTab === 'rumor_radar';
   const navRef = useRef<HTMLElement | null>(null);
+  const [canScrollLeft, setCanScrollLeft] = useState(false);
   const [canScrollRight, setCanScrollRight] = useState(false);
 
   const updateScrollCue = useCallback(() => {
     const el = navRef.current;
     if (!el) return;
-    setCanScrollRight(el.scrollLeft + el.clientWidth < el.scrollWidth - 8);
+    setCanScrollLeft(el.scrollLeft > 6);
+    setCanScrollRight(el.scrollLeft + el.clientWidth < el.scrollWidth - 6);
   }, []);
 
   useEffect(() => {
     updateScrollCue();
+    const el = navRef.current;
+    let observer: ResizeObserver | null = null;
+    if (el && typeof ResizeObserver !== 'undefined') {
+      observer = new ResizeObserver(updateScrollCue);
+      observer.observe(el);
+    }
     window.addEventListener('resize', updateScrollCue);
-    return () => window.removeEventListener('resize', updateScrollCue);
+    return () => {
+      observer?.disconnect();
+      window.removeEventListener('resize', updateScrollCue);
+    };
   }, [updateScrollCue, loading, counts]);
 
-  const handleScrollRight = () => {
-    const el = navRef.current;
-    if (!el) return;
-    el.scrollBy({ left: 180, behavior: 'smooth' });
+  const handleScrollBy = (delta: number) => {
+    navRef.current?.scrollBy({ left: delta, behavior: 'smooth' });
   };
 
   return (
@@ -53,10 +62,10 @@ export const TabNavigation: React.FC<TabNavigationProps> = ({
         ref={navRef}
         onScroll={updateScrollCue}
         aria-label="หมวดหมู่ข่าว"
-        className="max-w-7xl mx-auto px-3 sm:px-6 lg:px-8 flex items-center justify-between gap-4 overflow-x-auto no-scrollbar pr-12 sm:pr-6 lg:pr-8"
+        className="max-w-7xl mx-auto px-3 sm:px-6 lg:px-8 flex items-center justify-between gap-2 md:gap-4 overflow-x-auto no-scrollbar"
       >
         {/* Left: Verified Editorial Beats */}
-        <div className="flex items-center gap-1 sm:gap-2 shrink-0">
+        <div className="flex items-center gap-0.5 md:gap-1 lg:gap-1.5 shrink-0">
           {VERIFIED_TABS.map((tab) => {
             const isActive = activeTab === tab.id;
             const tabCount = counts[tab.id] ?? 0;
@@ -68,7 +77,7 @@ export const TabNavigation: React.FC<TabNavigationProps> = ({
                 title={tabTooltip}
                 aria-current={isActive ? 'page' : undefined}
                 onClick={() => onSelectTab(tab.id)}
-                className={`relative h-12 px-2.5 sm:px-3.5 inline-flex items-center gap-2 text-sm whitespace-nowrap transition-colors ${
+                className={`relative h-12 px-2.5 lg:px-3.5 inline-flex items-center gap-1.5 lg:gap-2 text-[13px] lg:text-sm whitespace-nowrap transition-colors ${
                   isActive
                     ? 'font-bold text-ink-primary'
                     : 'font-medium text-ink-secondary hover:text-ink-primary'
@@ -101,22 +110,22 @@ export const TabNavigation: React.FC<TabNavigationProps> = ({
         </div>
 
         {/* Right: Scope Hint + Strictly Separated Rumor Radar Tab */}
-        <div className="flex items-center gap-3 shrink-0">
+        <div className="flex items-center gap-3 shrink-0 pr-8 lg:pr-0">
           {!loading && (
             <span
               title="ตัวเลขบนแต่ละแท็บแสดงยอดข่าวรายหมวดภายใต้ฉบับและตัวกรองค่าย/คำค้นหาปัจจุบัน เพื่อให้สลับดูหมวดอื่นได้สะดวก"
-              className="hidden lg:inline text-[11px] text-ink-muted whitespace-nowrap"
+              className="hidden xl:inline text-[11px] text-ink-muted whitespace-nowrap"
             >
               {`ตัวเลขแท็บ = ${countScopeNote}`}
             </span>
           )}
-          <div className="flex items-center pl-3 border-l border-rule shrink-0">
+          <div className="flex items-center pl-2.5 lg:pl-3 border-l border-rule shrink-0">
             <button
               type="button"
               title={`Rumor Radar: ${counts.rumor_radar ?? 0} ประเด็น (${countScopeNote})`}
               aria-current={isRumorActive ? 'page' : undefined}
               onClick={() => onSelectTab('rumor_radar')}
-              className={`relative h-12 px-3 inline-flex items-center gap-2 text-sm whitespace-nowrap transition-colors ${
+              className={`relative h-12 px-2.5 lg:px-3 inline-flex items-center gap-1.5 lg:gap-2 text-[13px] lg:text-sm whitespace-nowrap transition-colors ${
                 isRumorActive
                   ? 'font-bold text-rumor'
                   : 'font-semibold text-rumor/85 hover:text-rumor'
@@ -142,14 +151,27 @@ export const TabNavigation: React.FC<TabNavigationProps> = ({
         </div>
       </nav>
 
-      {/* Mobile horizontal scroll affordance: soft fade + clickable arrow when more tabs exist */}
-      {canScrollRight && (
-        <div className="sm:hidden absolute inset-y-0 right-0 flex items-center pl-6 pr-1 bg-gradient-to-l from-surface via-surface/95 to-transparent">
+      {/* Viewport-agnostic horizontal scroll arrows (shows on mobile, tablet 768px, narrow desktop 853px whenever tabs overflow) */}
+      {canScrollLeft && (
+        <div className="absolute inset-y-0 left-0 flex items-center pl-1 pr-6 bg-gradient-to-r from-surface via-surface/95 to-transparent">
           <button
             type="button"
-            onClick={handleScrollRight}
+            onClick={() => handleScrollBy(-200)}
+            aria-label="เลื่อนดูหมวดหมู่ก่อนหน้า"
+            className="inline-flex items-center justify-center w-8 h-8 rounded-full border border-rule bg-surface/95 text-ink-secondary shadow-sm hover:text-ink-primary active:scale-95 transition-all"
+          >
+            <ChevronLeft className="w-4 h-4" />
+          </button>
+        </div>
+      )}
+
+      {canScrollRight && (
+        <div className="absolute inset-y-0 right-0 flex items-center pl-6 pr-1 bg-gradient-to-l from-surface via-surface/95 to-transparent">
+          <button
+            type="button"
+            onClick={() => handleScrollBy(200)}
             aria-label="เลื่อนดูหมวดหมู่ถัดไป"
-            className="inline-flex items-center justify-center w-8 h-8 rounded-full border border-rule bg-surface/95 text-ink-secondary shadow-sm active:scale-95 transition-transform"
+            className="inline-flex items-center justify-center w-8 h-8 rounded-full border border-rule bg-surface/95 text-ink-secondary shadow-sm hover:text-ink-primary active:scale-95 transition-all"
           >
             <ChevronRight className="w-4 h-4" />
           </button>

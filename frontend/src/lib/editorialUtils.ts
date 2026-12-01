@@ -1,9 +1,11 @@
 import {
   ALL_COMPANIES,
+  BatchType,
   CompanyTag,
   CycleFilter,
   NewsItem,
   PageTabId,
+  SortOrder,
   SourceUrlItem,
   ViewMode,
 } from '../types/news';
@@ -59,6 +61,50 @@ export function getThaiDayKey(isoString?: string): string {
  */
 export function getItemPublishedDay(item: NewsItem): string {
   return getThaiDayKey(item.published_at);
+}
+
+/**
+ * Computes canonical ISO-8601 week ID ("YYYY-WNN", Mon-Sun) and cycle
+ * ('midweek' Mon-Thu vs 'weekend' Fri-Sun) strictly from an Asia/Bangkok YYYY-MM-DD key.
+ * Single source of truth across Daily, Weekly, Cycle, and ReaderModal metadata.
+ */
+export function getIsoWeekAndCycleFromDayKey(dayKey: string): {
+  weekId: string;
+  cycle: BatchType;
+} | null {
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(dayKey);
+  if (!match) return null;
+  const year = Number(match[1]);
+  const month = Number(match[2]);
+  const day = Number(match[3]);
+  if (!Number.isFinite(year) || !Number.isFinite(month) || !Number.isFinite(day)) {
+    return null;
+  }
+
+  const d = new Date(Date.UTC(year, month - 1, day));
+  const isoDow = d.getUTCDay() || 7; // Mon=1 .. Sun=7
+  const cycle: BatchType = isoDow <= 4 ? 'midweek' : 'weekend';
+
+  // ISO-8601 week belongs to the year containing its Thursday
+  const thu = new Date(d.getTime() + (4 - isoDow) * 86_400_000);
+  const isoYear = thu.getUTCFullYear();
+  const yearStart = new Date(Date.UTC(isoYear, 0, 1));
+  const isoWeek = Math.ceil(((thu.getTime() - yearStart.getTime()) / 86_400_000 + 1) / 7);
+
+  return {
+    weekId: `${isoYear}-W${String(isoWeek).padStart(2, '0')}`,
+    cycle,
+  };
+}
+
+export function getItemPublishedWeekId(item: NewsItem): string {
+  const dayKey = getItemPublishedDay(item);
+  return getIsoWeekAndCycleFromDayKey(dayKey)?.weekId ?? item.week_id;
+}
+
+export function getItemPublishedCycle(item: NewsItem): BatchType {
+  const dayKey = getItemPublishedDay(item);
+  return getIsoWeekAndCycleFromDayKey(dayKey)?.cycle ?? item.batch_type;
 }
 
 /**
@@ -123,6 +169,17 @@ export function formatWeekLabelCE(weekId?: string): string {
   }
 
   return `สัปดาห์ที่ ${isoWeek} (${rangeText})`;
+}
+
+/**
+ * Compact single-line week label for dropdown triggers (e.g. "W48 · 23–29 พ.ย. 2026")
+ */
+export function formatShortWeekLabelCE(weekId?: string): string {
+  if (!weekId) return '—';
+  const full = formatWeekLabelCE(weekId);
+  const match = /^สัปดาห์ที่ (\d+) \((.+)\)$/.exec(full);
+  if (!match) return full;
+  return `สัปดาห์ ${match[1]} · ${match[2]}`;
 }
 
 // ============================================================================
@@ -386,8 +443,11 @@ export function localizeSectionHeading(
 }
 
 // ============================================================================
-// Thai Word-Boundary Teaser Truncation (prevents mid-syllable clipping)
+// Thai Word/Clause-Boundary Teaser Truncation (prevents mid-word & dangling endings)
 // ============================================================================
+
+const DANGLING_THAI_END_RE =
+  /(?:\s*(?:จาก|ของ|ที่|และ|หรือ|แต่|ใน|กับ|ว่า|เพื่อ|โดย|เป็น|ซึ่ง|อัน|จน|ให้|ต่อ|ด้าน|เรื่อง|แหล่งข่าว|รายงาน|ระบุ|พบว่า|กล่าวว่า))+$/u;
 
 export function truncateThaiAtWordBoundary(
   text: string,
@@ -395,6 +455,22 @@ export function truncateThaiAtWordBoundary(
 ): string {
   const trimmed = text.trim();
   if (!trimmed || trimmed.length <= maxChars) return trimmed;
+
+  // Prefer snapping to a clean Thai sentence/clause space if one exists in the last ~35% of budget
+  const minClauseLen = Math.floor(maxChars * 0.62);
+  const slice = trimmed.slice(0, maxChars);
+  const lastSpaceIdx = slice.lastIndexOf(' ');
+  if (lastSpaceIdx >= minClauseLen) {
+    const candidate = slice
+      .slice(0, lastSpaceIdx)
+      .trimEnd()
+      .replace(/[.,;:—–-]+$/, '')
+      .replace(DANGLING_THAI_END_RE, '')
+      .trimEnd();
+    if (candidate.length >= Math.floor(maxChars * 0.5)) {
+      return `${candidate}…`;
+    }
+  }
 
   try {
     const IntlWithSegmenter = Intl as typeof Intl & {
@@ -412,7 +488,11 @@ export function truncateThaiAtWordBoundary(
         }
         acc += part.segment;
       }
-      const cleanAcc = acc.trimEnd().replace(/[.,;:—–-]+$/, '').trimEnd();
+      const cleanAcc = acc
+        .trimEnd()
+        .replace(/[.,;:—–-]+$/, '')
+        .replace(DANGLING_THAI_END_RE, '')
+        .trimEnd();
       if (cleanAcc.length >= Math.floor(maxChars * 0.5)) {
         return `${cleanAcc}…`;
       }
@@ -426,7 +506,10 @@ export function truncateThaiAtWordBoundary(
 
 // ============================================================================
 // URL Query Routing Helpers (History / Back / Refresh / Shareable Article)
+// Priority contract: URL Query > localStorage > Default
 // ============================================================================
+
+export type SearchScope = 'all' | 'period';
 
 const VALID_TABS = new Set<PageTabId>([
   'overview',
@@ -444,6 +527,8 @@ export interface UrlViewState {
   day: string;
   week: string;
   cycle: CycleFilter;
+  sortOrder: SortOrder;
+  searchScope: SearchScope;
   tab: PageTabId;
   company: CompanyTag | 'ALL';
   q: string;
@@ -454,10 +539,6 @@ export interface UrlViewState {
 export function parseUrlState(search: string, defaultViewMode: ViewMode): UrlViewState {
   const params = new URLSearchParams(search);
 
-  const rawMode = params.get('mode');
-  const viewMode: ViewMode =
-    rawMode === 'daily' || rawMode === 'weekly' ? rawMode : defaultViewMode;
-
   const rawDay = params.get('date') ?? '';
   const day = /^\d{4}-\d{2}-\d{2}$/.test(rawDay) ? rawDay : '';
 
@@ -467,6 +548,26 @@ export function parseUrlState(search: string, defaultViewMode: ViewMode): UrlVie
   const rawCycle = params.get('cycle');
   const cycle: CycleFilter =
     rawCycle === 'midweek' || rawCycle === 'weekend' ? rawCycle : 'all';
+
+  // Strict precedence: explicit URL params (?mode=, ?date=, ?week=, ?cycle=) override localStorage
+  const rawMode = params.get('mode');
+  let viewMode: ViewMode;
+  if (rawMode === 'daily' || rawMode === 'weekly') {
+    viewMode = rawMode;
+  } else if (day) {
+    viewMode = 'daily';
+  } else if (week || cycle !== 'all') {
+    viewMode = 'weekly';
+  } else {
+    viewMode = defaultViewMode;
+  }
+
+  const rawSort = params.get('sort');
+  const sortOrder: SortOrder =
+    rawSort === 'importance' ? 'importance' : 'latest';
+
+  const rawScope = params.get('scope');
+  const searchScope: SearchScope = rawScope === 'period' ? 'period' : 'all';
 
   const rawTab = params.get('tab') as PageTabId | null;
   const tab: PageTabId = rawTab && VALID_TABS.has(rawTab) ? rawTab : 'overview';
@@ -481,7 +582,19 @@ export function parseUrlState(search: string, defaultViewMode: ViewMode): UrlVie
   const rawNews = (params.get('news') ?? '').trim();
   const newsSlug = /^[a-z0-9-]+$/i.test(rawNews) ? rawNews : null;
 
-  return { viewMode, day, week, cycle, tab, company, q, saved, newsSlug };
+  return {
+    viewMode,
+    day,
+    week,
+    cycle,
+    sortOrder,
+    searchScope,
+    tab,
+    company,
+    q,
+    saved,
+    newsSlug,
+  };
 }
 
 export function buildUrlFromState(
@@ -516,8 +629,14 @@ export function buildUrlFromState(
   if (state.company !== 'ALL') {
     params.set('company', state.company);
   }
+  if (state.sortOrder !== 'latest') {
+    params.set('sort', state.sortOrder);
+  }
   if (state.q.trim().length > 0) {
     params.set('q', state.q.trim());
+    if (state.searchScope !== 'all') {
+      params.set('scope', state.searchScope);
+    }
   }
   if (state.newsSlug) {
     params.set('news', state.newsSlug);
@@ -526,6 +645,10 @@ export function buildUrlFromState(
   const qs = params.toString();
   const basePath = window.location.pathname || '/';
   return qs ? `${basePath}?${qs}` : basePath;
+}
+
+export function buildArticleHref(slug: string): string {
+  return `?news=${encodeURIComponent(slug)}`;
 }
 
 export function buildShareableArticleUrl(slug: string): string {

@@ -9,10 +9,14 @@ Ensures strict schema alignment across:
   Ingestion (RSS/Reddit) -> Stage 1 (Haiku 5.5) -> Stage 2 (Opus 5.5) -> Supabase -> React Frontend
 """
 
-from typing import Any, Dict, List, Literal, Optional
+from datetime import datetime
+from typing import Any, Dict, List, Literal, Optional, Tuple
 import re
 from urllib.parse import urlparse
+from zoneinfo import ZoneInfo
 from pydantic import BaseModel, Field, field_validator, model_validator
+
+_ICT_TZ = ZoneInfo("Asia/Bangkok")
 
 # ==============================================================================
 # 1. Shared Domain Literals & Constants
@@ -141,6 +145,10 @@ class RawScrapedItem(BaseModel):
     engagement_hint: Optional[str] = Field(
         default=None,
         description="Optional Reddit score/comments or flair metadata (e.g. 'score=340, comments=85, flair=Rumor')",
+    )
+    extra_source_urls: List[SourceUrlItem] = Field(
+        default_factory=list,
+        description="Optional companion verified URLs from the same item (e.g. external article discussed on Hacker News/Lobste.rs)",
     )
 
 
@@ -354,11 +362,42 @@ class Stage2EditorialOutput(BaseModel):
 # 6. Supabase Database Row Payload Helper
 # ==============================================================================
 
+def derive_ict_week_and_cycle(
+    published_at_iso: str,
+    fallback_week_id: str,
+    fallback_batch_type: BatchType,
+) -> Tuple[str, BatchType]:
+    """
+    Computes canonical ISO week_id (Mon-Sun) and batch_type ('midweek' Mon-Thu vs
+    'weekend' Fri-Sun) strictly from the item's published_at timestamp in Asia/Bangkok.
+    Prevents Sunday items from leaking into next week's W+1 or Thursday items splitting cycles.
+    """
+    raw = (published_at_iso or "").strip()
+    if not raw:
+        return fallback_week_id, fallback_batch_type
+    try:
+        dt = datetime.fromisoformat(raw.replace("Z", "+00:00"))
+        if dt.tzinfo is None:
+            dt = dt.replace(tzinfo=_ICT_TZ)
+        dt_ict = dt.astimezone(_ICT_TZ)
+        iso_year, iso_week, iso_dow = dt_ict.isocalendar()
+        derived_week = f"{iso_year}-W{iso_week:02d}"
+        derived_batch: BatchType = "midweek" if iso_dow <= 4 else "weekend"
+        return derived_week, derived_batch
+    except Exception:
+        return fallback_week_id, fallback_batch_type
+
+
 def to_supabase_row(week_id: str, batch_type: BatchType, item: Stage2NewsItem) -> Dict[str, Any]:
     """Converts a validated Stage2NewsItem into a dict matching public.news_items columns."""
+    item_week_id, item_batch_type = derive_ict_week_and_cycle(
+        item.published_at,
+        fallback_week_id=week_id,
+        fallback_batch_type=batch_type,
+    )
     return {
-        "week_id": week_id,
-        "batch_type": batch_type,
+        "week_id": item_week_id,
+        "batch_type": item_batch_type,
         "status": item.status,
         "category": item.category if item.status == "verified" else None,
         "company_tags": item.company_tags,
