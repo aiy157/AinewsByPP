@@ -1,7 +1,9 @@
 """
-Pipe 1: Verified Facts RSS Ingestion (status='verified').
-Fetches official AI company blogs, ArXiv papers, and major tech media directly
-without keyword filtering in Python (per Decision 3B — Stage 1 Haiku handles noise filtering).
+Pipe 1: Verified Facts RSS Ingestion (default status='verified').
+Fetches 15 official AI company blogs, ArXiv papers, and major tech media via SSRF-guarded
+`http_safety.safe_stream_get` (5 MB cap, public IP/redirect checks, `allowed_link_domains` enforcement).
+Explicitly rumor-prefixed headlines from non-official press feeds (e.g. "[ลือ]", "[Rumor]", "Leak:")
+are automatically routed to status='rumor' before deduplication and Stage 1 processing.
 """
 
 from __future__ import annotations

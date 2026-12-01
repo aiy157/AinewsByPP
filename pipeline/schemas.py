@@ -1,12 +1,13 @@
 """
-End-to-End Data Contracts & JSON Schemas for the Ainews Pipeline (v2).
+End-to-End Data Contracts & JSON Schemas for the Ainews Pipeline (v2.3).
 Supports:
-  - Optional external image_url & image_credit extracted from RSS / Reddit / og:image
-  - Executive TL;DR (tldr_th)
-  - Quick-scan Key Facts Strip (key_facts)
-  - Ultra-Detailed 5-Dimension Deep-Dive Sections (summary_bullets)
+  - Optional external image_url & image_credit extracted from RSS / og:image
+  - Optional companion extra_source_urls (e.g. external article linked from HN / Lobste.rs)
+  - Executive TL;DR (tldr_th) & Quick-scan Key Facts Strip (key_facts)
+  - Category-adaptive 3-to-5 Section Deep-Dive Thai Briefs (summary_bullets)
+  - Per-item Asia/Bangkok ISO week_id & midweek/weekend cycle derivation (`derive_ict_week_and_cycle`)
 Ensures strict schema alignment across:
-  Ingestion (RSS/Reddit) -> Stage 1 (Haiku 5.5) -> Stage 2 (Opus 5.5) -> Supabase -> React Frontend
+  Ingestion (RSS/Community) -> Stage 1 (Haiku 5.5) -> Stage 2 (Sonnet 5.5) -> Supabase -> React Frontend
 """
 
 from datetime import datetime

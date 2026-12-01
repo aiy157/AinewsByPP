@@ -1,84 +1,166 @@
-# Project Blueprint: "Ainews" (Automated Daily Thai AI News Dashboard)
+# Project Blueprint & Developer Handover — "AINEWS"
+*(Automated Daily Thai AI Intelligence Dashboard · Production: `https://ainews-by-pp.vercel.app`)*
 
-โปรเจกต์เว็บไซต์ **"Ainews"** สำหรับสรุปและวิเคราะห์ข่าววงการ AI ภาษาไทยแบบอัปเดตรายวันระดับมาตรฐานวารสารสากล เน้นค่ายหลักและงานวิจัยสำคัญ มีแหล่งอ้างอิงทุกชิ้น ดึงภาพปกจริงจากแหล่งข่าว แยก **"ข้อเท็จจริง (`verified`)"** กับ **"ข่าวลือ (`rumor`)"** ออกจากกันอย่างเด็ดขาดตั้งแต่ต้นทางจนถึงหน้าเว็บ พร้อมระบบ **เทียบข่าวลือกับข่าวจริง 3 ทาง** เพื่อลบข่าวลือเก่าอัตโนมัติทันทีที่มีประกาศทางการยืนยัน
-
----
-
-## 1. ตารางการรันระบบและการดึงข้อมูล (Data Pipeline & Schedule)
-
-- **ความถี่ (GitHub Actions `.github/workflows/daily_news_pipeline.yml` ปลุกตรงเวลาผ่าน `cron-job.org` → `workflow_dispatch`):**
-  - รันอัตโนมัติ **ทุกวัน เวลา 04:15 น. (ICT)** ผ่าน `cron-job.org` ยิง `POST` เข้า GitHub Actions `workflow_dispatch` REST API เพื่อหลีกเลี่ยงอาการดีเลย์หลายชั่วโมงของ GitHub native cron เสร็จทัน **05:00 น.** ทุกเช้า (และป้องกัน Supabase Free Tier เข้าสถานะ Pause อัตโนมัติ)
-  - ดึงข่าวย้อนหลัง **28 ชั่วโมง** (24 ชม. + บัฟเฟอร์ 4 ชม. กันข่าว RSS ดีเลย์) คู่กับระบบ **Zero-Cost URL Pre-Dedup** ที่คัดลิงก์ข่าวซึ่งเคยบันทึกใน Supabase แล้วออกก่อนส่งเข้า AI (หากวันไหนไม่มีข่าวใหม่จะจบงานทันทีโดยเสีย `$0`)
-  - จัดกลุ่มเก็บลงฐานข้อมูลตาม ISO Week (`YYYY-WNN`) และ `batch_type` (`midweek` จ.–พฤ. / `weekend` ศ.–อา.) เพื่อให้ใช้งานร่วมกับ Schema เดิมโดยไม่ต้อง Migrate ฐานข้อมูล
-- **โควตาข่าวต้นทางสูงสุด 150 ชิ้นต่อรอบ (แบ่งสัดส่วน 125 : 25 และล็อก `status` ตั้งแต่ต้นทาง ฟรี 100%):**
-  1. **ท่อข้อเท็จจริง (`status: verified`, สูงสุด 125 ชิ้น — `pipeline/ingestion/rss_fetcher.py`):**
-     ดึงตรงจาก RSS Feeds ทั้งหมด 15 แหล่งโดยไม่ตัดด้วย Keyword ใน Python (ปล่อยให้ด่าน 1 คัดแยกอย่างแม่นยำ):
-     - **บล็อกทางการค่ายหลัก:** OpenAI Official News, Anthropic Official News & Engineering Blog, Google DeepMind Blog, Google AI Blog, Meta AI Research & Engineering, xAI Official Releases, DeepSeek Official Releases (GitHub), Hugging Face Official Blog
-     - **งานวิจัยและผลทดสอบ:** ArXiv (`cs.AI`, `cs.CL`, `cs.LG`) พร้อมจำกัดสัดส่วนไม่ให้ล้นทับบล็อกค่ายหลัก
-     - **สื่อไอทีหลัก:** TechCrunch AI, The Verge AI, Blognone
-  2. **ท่อข่าวลือ (`status: rumor`, สูงสุด 25 ชิ้น — `pipeline/ingestion/community_rumor_fetcher.py`):**
-     - ดึงจาก **Hacker News Official Algolia API** และ **Lobste.rs AI Community** (เปิดฟรีเป็นทางการ 100% ไม่ต้องขอ API Key และไม่โดนบล็อกบน GitHub Actions) คัดกรองเฉพาะประเด็น AI ที่มีสัญญาณ Rumor/Leak/Speculation หรือกระแสถกเถียงสูง
-     - รองรับ **Reddit Official OAuth2 (`oauth.reddit.com`)** อัตโนมัติผ่าน `pipeline/ingestion/reddit_fetcher.py` หากมีการใส่ `REDDIT_CLIENT_ID` และ `REDDIT_CLIENT_SECRET` ในอนาคต
-- **ระบบดึงภาพข่าว 3 ด่าน (`pipeline/ingestion/image_extractor.py`, ฟรี 100%):**
-  1. **ด่านที่ 1:** ดึงภาพจาก RSS (`media:content`, `media:thumbnail`, `enclosures`, `<img>`)
-  2. **ด่านที่ 2:** อ่านเฉพาะ HTML `<head>` แบบขนานเพื่อดึง `<meta property="og:image">` / `twitter:image` (เก็บเป็น External URL `image_url` + `image_credit`)
-  3. **ด่านที่ 3:** ข่าวที่ไม่มีภาพจริง (เช่น ArXiv) ให้ `image_url = NULL` โดยไม่ใส่ภาพ Stock ปลอม และฝั่งหน้าเว็บมี `referrerPolicy="no-referrer"` + `onError` ซ่อนภาพอัตโนมัติ
+เอกสารฉบับนี้สรุปสถาปัตยกรรม สัญญาข้อมูล (Data Contracts) การตั้งค่า Production/Cron ความปลอดภัย ชุดทดสอบ และข้อควรระวังสำคัญทั้งหมดของโปรเจกต์ **AINEWS** เพื่อใช้ส่งต่องานให้นักพัฒนาคนถัดไปดูแลหรือต่อยอดได้ทันที
 
 ---
 
-## 2. ระบบประมวลผล AI 2 ด่าน + Guardrails (`pipeline/prompts.py` & `pipeline/ai_processor/`)
+## 1. ภาพรวมระบบและสถาปัตยกรรม (System Overview)
 
-ใช้ **Anthropic Message Batches API** (ลดต้นทุน 50%) คู่กับ **Prompt Caching (`cache_control: ephemeral`)** และ **XML Sandboxing** ป้องกัน Prompt Injection พร้อมระบบ **Option 3B Explicit Timeout Fallback** (`batch_client.py`): หากด่านใดรอคิวเกิน 20 นาที ระบบจะสั่ง `batches.cancel()` ทันที เก็บผลลัพธ์ก้อนที่เสร็จแล้วมาใช้ (ไม่จ่ายซ้ำ 2 เด้ง) แล้วรันเฉพาะก้อนที่เหลือด้วย Standard `messages.create` เพื่อให้ข่าวออกทัน 05:00 น. เสมอ
+**AINEWS** คือเว็บวารสารสรุปและวิเคราะห์ข่าววงการ AI ภาษาไทยแบบอัตโนมัติรายวัน แบ่งออกเป็น 3 ส่วนหลัก:
+1. **Data & AI Pipeline (`pipeline/` — Python 3.11+):** ดึงข่าวจาก 15 RSS Feeds + Hacker News + Lobste.rs (+ Reddit OAuth2 เสริม) ผ่านระบบป้องกัน SSRF → ตัด URL ซ้ำกับ DB ฟรี → ประมวลผล AI 2 ด่านด้วย Anthropic Message Batches API (`claude-haiku-5-5` → `claude-sonnet-5-5`) → เขียนลง Supabase
+2. **Database (`supabase/` — PostgreSQL 15+):** ตาราง `public.news_items` (Public Read-Only ผ่าน RLS) และ `public.pipeline_runs` (Backend Service-Role Only)
+3. **Web Dashboard (`frontend/` — React 18 + TypeScript + Vite + Tailwind CSS):** ดีไซน์ International Broadsheet รองรับโหมดรายวัน/รายสัปดาห์, URL Routing เต็มรูปแบบ, ค้นหาหลายคำทั้งคลัง, ป้ายระดับความน่าเชื่อถือ 5 ระดับ, Light/Dark Mode, ฟอนต์ 3 ระดับ และ Mobile Drawer
 
-- **ด่านที่ 1 (`pipeline/ai_processor/stage1_haiku.py` — ตัวคัดกรอง ยุบข่าวซ้ำ และสกัดข้อเท็จจริงแบบไม่ตัดทอน):**
-  - **Model:** `claude-haiku-5-5` (ตั้งค่าผ่าน `.env` / GitHub Vars: `STAGE1_MODEL`)
-  - **Thinking:** ปิด (`thinking: { type: "disabled" }`)
-  - **การแบ่งก้อน:** แยกก้อน `verified` และ `rumor` ออกจากกันเด็ดขาด ก้อนละไม่เกิน `30` ข่าว / `100,000` Input Tokens (`max_tokens: 32768`)
-  - **หน้าที่ & Audit Gate 1:** ตัดข่าวนอกเรื่องทิ้ง ยุบข่าวเรื่องเดียวกัน รวม URL อ้างอิงทั้งหมด คัดเลือก `image_url` จริง 1 ภาพ สกัดข้อเท็จจริงเชิงลึก 5–10 ข้อโดยไม่ตัดทอนตัวเลข/สเปก และตรวจสอบผ่าน `parse_and_audit_stage1()` + Whitelist URL/รูปภาพในโค้ด
-- **ด่านที่ 2 (`pipeline/ai_processor/stage2_opus.py` — บรรณาธิการเรียบเรียงบทวิเคราะห์ 5 มิติภาษาไทย + เทียบข่าวลือ/ข่าวจริง):**
-  - **Model:** `claude-sonnet-5-5` (ค่าเริ่มต้นรายวันเพื่อคุมต้นทุนราว `$4–$6/เดือน`; สามารถเปลี่ยนเป็น `claude-opus-5-5` ผ่าน `STAGE2_MODEL`)
-  - **Thinking:** Claude 5.5 Native Adaptive Thinking (`thinking: { type: "adaptive" }`, `output_config: { effort: "medium" }`, `max_tokens: 40000`)
-  - **หน้าที่ & ระบบเทียบข่าวลือ-ข่าวจริง 3 ทาง:**
-    1. แนบหัวข้อข่าวที่เผยแพร่แล้วในช่วง 7 วันล่าสุดทั้ง `verified` และ `rumor` (`<prior_published_topics>`) เข้าไปกันสรุปข่าวซ้ำข้ามวัน
-    2. ตัดข่าวลือทิ้งทันทีหากเรื่องเดียวกันถูกยืนยันเป็นข่าวจริงแล้ว (ทั้งในรอบเดียวกันหรือเคยลงเป็นข่าวจริงไปก่อนหน้า)
-    3. **Rumor Graduation:** หากข่าวจริงวันนี้ยืนยันข่าวลือเก่าที่เคยขึ้นบน Rumor Radar แล้ว ระบบจะส่ง `superseded_rumor_slugs` กลับมาให้โค้ด Python ตรวจสอบ Whitelist (`status='rumor'` เท่านั้น) แล้วลบข่าวลือเก่าออกจาก Supabase อัตโนมัติ ไม่ให้แสดงซ้ำซ้อน
-    4. เรียบเรียงเป็น **บทความเจาะลึก 4 ชั้น 5 มิติ** และตรวจสอบผ่าน `parse_and_audit_stage2()` (เช็ค 5 หัวข้อย่อยภาษาไทย, กัน Markdown หลุด, ล็อก `status`/`category` และ Provenance ของ URL/รูปภาพ)
-
----
-
-## 3. โครงสร้างข้อมูลข่าว 4 ชั้น 5 มิติ และฐานข้อมูล (`supabase/schema.sql`)
-
-ข้อมูลข่าวทุกชิ้นในตาราง `public.news_items` (และ Log การรัน/ค่าใช้จ่ายใน `public.pipeline_runs`) ประกอบด้วย 4 ชั้นข้อมูล:
-1. **ส่วนหัวและภาพประกอบ:** `title_th` (พาดหัว), `tldr_th` (บทสรุปสั้น 1–2 ประโยคสำหรับคำโปรยบนการ์ด), `image_url` และ `image_credit`
-2. **แถบสรุปข้อเท็จจริงเร็ว (`key_facts` JSONB):** คู่ข้อมูล 3–4 ช่อง (`{label, value}`) สไตล์ Bloomberg / Economist
-3. **บทวิเคราะห์เจาะลึก 5 มิติ (`summary_bullets` JSONB):**
-   - **ข่าวจริง (`verified`):** `ที่มาและบริบท:`, `เจาะลึกสเปกและกลไกเทคนิค:`, `ตัวเลขและผลเปรียบเทียบ:`, `การเข้าถึงและเงื่อนไขการใช้งาน:`, `ผลกระทบและข้อสังเกตที่ควรรู้:`
-   - **ข่าวลือ (`rumor`):** `จุดเริ่มต้นของเบาะแส:`, `รายละเอียดสเปกที่หลุดออกมา:`, `หลักฐานและบริบทแวดล้อม:`, `ผลกระทบที่คาดการณ์:`, `ระดับความน่าเชื่อถือและข้อควรระวัง:`
-4. **ตารางแหล่งอ้างอิง (`source_urls` JSONB):** แยก `is_official: true` (Official) และ `is_official: false` (Reference / Community) ครบทุกแหล่ง
-
-- **ฐานข้อมูล & ความปลอดภัย:** มี B-Tree Index สำหรับ `(week_id, batch_type, status, category, importance_score DESC)`, GIN Index สำหรับ `company_tags` (`TEXT[]`) และ `source_urls`, Trigram Index สำหรับ Search Bar ค้นหาภาษาไทย และเปิด **RLS Policy** ให้สิทธิ์ `SELECT` แบบ Public Read-only เท่านั้น
+```text
+cron-job.org (04:15 ICT ทุกวัน)
+  │  POST /actions/workflows/daily_news_pipeline.yml/dispatches
+  ▼
+GitHub Actions (.github/workflows/daily_news_pipeline.yml)
+  ├── Pipe 1: rss_fetcher.py (15 RSS Feeds, cap 125, SSRF-safe, auto-route "[ลือ]" -> rumor)
+  ├── Pipe 2: community_rumor_fetcher.py (HN Algolia + Lobste.rs + optional Reddit, cap 25)
+  ├── Image Extraction: image_extractor.py (RSS media -> <head> og:image -> NULL)
+  ├── Zero-Cost Pre-Dedup: deduplicator.py (URL canonicalization + เทียบ URL ล่าสุด 7 วันใน DB)
+  ├── Stage 1: stage1_haiku.py (claude-haiku-5-5, thinking=disabled, chunk <=30 / 100k tokens)
+  ├── Stage 2: stage2_opus.py  (claude-sonnet-5-5, adaptive thinking=medium, 3-way rumor dedup)
+  └── Upsert: supabase_client.py (per-item Asia/Bangkok week_id/batch_type + URL dedup + rumor graduation)
+  ▼
+Supabase PostgreSQL (public.news_items + public.pipeline_runs)
+  ▼
+Frontend React SPA (Vercel Auto-Deploy จาก branch main, Root Directory = frontend)
+```
 
 ---
 
-## 4. หน้าเว็บ Dashboard ระดับสากล (`frontend/` — React + TypeScript + Tailwind CSS)
+## 2. แผนผังไฟล์สำคัญสำหรับนักพัฒนา (Repository Map)
 
-- **ดีไซน์มาตรฐานวารสารสากล (International Broadsheet × Swiss Digital Grid):**
-  - รองรับปุ่มสลับ **โหมดสว่างถนอมสายตา (Archival Warm Paper `#F7F6F2`)** และ **โหมดมืด (Graphite Print `#0F1115`)**
-  - คู่ฟอนต์ **`Newsreader`** (หัวหนังสือ) + **`Anuphan`** (พาดหัวไทย) + **`Sarabun` / `IBM Plex Sans Thai`** (เนื้อหาเจาะลึก) พร้อมปุ่มปรับขนาดตัวอักษร 3 ระดับ (`ก` / `ก+` / `ก++`)
-- **ระบบนำทางแบบแท็บแยกแต่ละหน้า + ตัวกรองครบมิติ:**
-  - แท็บ **`หน้าแรกทั้งหมด`** (แบ่งสัดส่วน Lead Briefing + 4 หมวดข่าวจริงด้านซ้าย และคอลัมน์ Rumor Radar เส้นประด้านขวา)
-  - แท็บเฉพาะ 4 หมวดข่าวจริง: `models_updates` (โมเดล & ระบบ), `benchmarks_testing` (ผลทดสอบ & วิจัย), `partnerships_deals` (ดีล & การลงทุน), `policy_rules` (กฎหมาย & นโยบาย)
-  - แท็บเฉพาะ **`Rumor Radar`** รวมข่าวลือไว้หน้าเดียวกันโดยไม่แยกหมวดหมู่ย่อย
-  - ตัวกรอง `week_id` ย้อนหลัง (เลือกสัปดาห์ล่าสุดให้อัตโนมัติ), สลับช่วง `[รวมทั้งสัปดาห์]` | `[ต้นสัปดาห์ (จ.–พฤ.)]` | `[ปลายสัปดาห์ (ศ.–อา.)]`, กรองค่าย AI (`OpenAI`, `Anthropic`, `Google`, `Meta`, `xAI`, `DeepSeek`, `Open-Source`, `Other`), ช่องค้นหาคีย์เวิร์ด, และเรียงลำดับตาม `importance_score` จากมากไปน้อย
-- **ประสบการณ์อ่านแบบการ์ดเล็ก → เด้งหน้าต่างอ่านฉบับเต็ม:**
-  - หน้าหลักแสดงการ์ดขนาดกะทัดรัด (พาดหัว + `tldr_th` + ภาพปก 16:9 เฉพาะข่าวที่มีรูป + แหล่งอ้างอิง)
-  - คลิกการ์ดใบใดก็ได้เพื่อเปิด **`ReaderModal`** อ่านเนื้อหาเจาะลึก 5 มิติครบถ้วน พร้อมแถบ `Key Facts`, ตารางแหล่งอ้างอิง, ปุ่มคัดลอกบทสรุป, ปุ่มบันทึกข่าว (`ที่บันทึกไว้`), และเลื่อนข่าวก่อนหน้า/ถัดไปด้วยปุ่มหรือคีย์บอร์ด (`← / → / Esc`)
+### 2.1 Backend Pipeline (`pipeline/`)
+| ไฟล์ | หน้าที่หลัก |
+| :--- | :--- |
+| `pipeline/main.py` | Orchestrator หลัก รองรับ `--dry-run`, `--batch-type`, `--lookback-hours`, `--skip-og-images` |
+| `pipeline/config.py` | โหลด `.env` / GitHub Vars, คำนวณกรอบเวลาย้อนหลัง 28 ชม. ตาม `Asia/Bangkok` |
+| `pipeline/sources.py` | รายชื่อ 15 RSS Feeds, `is_official`, `priority_weight`, `allowed_link_domains` |
+| `pipeline/schemas.py` | Pydantic Contracts (`RawScrapedItem`, `Stage1BatchOutput`, `Stage2EditorialOutput`) + `derive_ict_week_and_cycle()` สำหรับคำนวณ `week_id`/`batch_type` รายชิ้นตามเวลาไทย |
+| `pipeline/prompts.py` | System Prompts v2.3.0 (Cacheable + XML Sandbox) + กฎหัวข้อตามหมวด (3–5 หัวข้อ ห้าม N/A filler) + Audit Gate 1 & 2 |
+| `pipeline/ingestion/http_safety.py` | SSRF Guard (บล็อก Private/Loopback/Metadata IP, ตรวจ Redirect ทุก Hop, จำกัดขนาด 5 MB, ตรวจ `allowed_link_domains`) |
+| `pipeline/ingestion/rss_fetcher.py` | ดึง RSS 15 แหล่ง + คัดพาดหัวสื่อไม่เป็นทางการที่ขึ้นต้น `[ลือ]`/`[Rumor]`/`Leak:` เข้า `status='rumor'` |
+| `pipeline/ingestion/community_rumor_fetcher.py` | ดึง HN Algolia + Lobste.rs พร้อมแนบ `extra_source_urls` แยกลิงก์บทความต้นทางคู่กับกระทู้พูดคุย |
+| `pipeline/ingestion/image_extractor.py` | ดึงภาพปกจริง 3 ด่าน (RSS → `<head>` `og:image` ผ่าน `http_safety` → `None`) |
+| `pipeline/ingestion/deduplicator.py` | ทำ URL Canonicalization, แยก Stream `verified`/`rumor` เด็ดขาด และตัด URL ที่เคยลงแล้วออกก่อนส่ง AI |
+| `pipeline/ai_processor/batch_client.py` | เรียก Anthropic Message Batches API + Option 3B Fallback (ยกเลิก Batch หลังรอเกิน 20 นาที เก็บส่วนที่เสร็จแล้วและยิง Standard เฉพาะส่วนที่เหลือ) |
+| `pipeline/ai_processor/stage1_haiku.py` | แบ่ง Chunk แยก `verified`/`rumor`, ยิง Stage 1, ตรวจ Gate 1 (URL/Image Whitelist) |
+| `pipeline/ai_processor/stage2_opus.py` | ยิง Stage 2 (ชื่อไฟล์เดิมคงไว้เพื่อ backward compatibility แต่ค่าเริ่มต้นใช้ `claude-sonnet-5-5`), ตรวจ Gate 2 |
+| `pipeline/db/supabase_client.py` | อ่านบริบท 7 วันล่าสุด, กัน URL ซ้ำใน Batch, Upsert, ลบข่าวลือเก่าที่ยืนยันแล้ว (`delete_superseded_rumors` แบบล็อก UUID + `status='rumor'`), บันทึก `pipeline_runs` |
+
+### 2.2 Frontend Dashboard (`frontend/`)
+| ไฟล์ | หน้าที่หลัก |
+| :--- | :--- |
+| `frontend/src/App.tsx` | State หลัก, Progressive 2-Phase Load, URL/History Routing, Single-Source-of-Truth Counts, Quiet-Day Continuation Panel, Footer Transparency |
+| `frontend/src/lib/editorialUtils.ts` | **แกนตรรกะกลาง:** วันที่ ค.ศ. ไทย (`Asia/Bangkok`), ISO Week/Cycle จาก `published_at`, ตัวจำแนกป้ายความน่าเชื่อถือ 5 ระดับ, ค้นหาหลายคำ AND, ล้างข้อความเทมเพลตเก่า, ตัดคำไทยจบสวย, `parseUrlState` / `buildUrlFromState` |
+| `frontend/src/lib/supabase.ts` | Client อ่าน Supabase (ตรวจ JWT `role === 'anon'` กันเผลอใส่ Service Key) + โหลด 2 จังหวะ (`fetchInitialNewsItems` 24 ข่าวล่าสุด → `fetchRemainingArchiveItems` เบื้องหลัง) |
+| `frontend/src/lib/urlSafety.ts` | ตรวจสอบลิงก์ภายนอก/รูปภาพให้รับเฉพาะ `http(s)` ที่ปลอดภัย (กัน `javascript:` / XSS) |
+| `frontend/src/components/Header.tsx` | แถบสถานะฉบับ (`● อัปเดตสด` vs `ฉบับย้อนหลัง`) + Sticky Masthead กะทัดรัด (โลโก้คลิกกลับ `/`, ปุ่มบันทึก, ฟอนต์ `ก/ก+/ก++`, Dark/Light Mode) |
+| `frontend/src/components/TabNavigation.tsx` | แท็บหมวดหมู่ 6 แท็บ + ป้ายอธิบายขอบเขตตัวเลขแท็บ + `ResizeObserver` แสดงปุ่มลูกศรเลื่อนซ้าย/ขวาทุกขนาดจอที่แท็บล้น |
+| `frontend/src/components/FilterBar.tsx` | สวิตช์รายวัน/รายสัปดาห์, `EditorialSelect`, ปุ่ม `ตัวกรอง` แบบพับได้บนมือถือ, ช่องค้นหา + สวิตช์ `[ทั้งคลัง \| ฉบับนี้]`, แท็กบริษัท (แสดงครบทุกค่ายพร้อม disabled contrast สูง) |
+| `frontend/src/components/EditorialSelect.tsx` | Custom Accessible Dropdown บรรทัดเดียว (แทน native `<select>` แก้ปัญหาลูกศรซ้อนและข้อความล้นกรอบ) |
+| `frontend/src/components/NewsCard.tsx` | การ์ดแบบ stretched `<a href="?news=...">` (รองรับ Middle-click/Ctrl+Click เปิดแท็บใหม่), ป้ายความน่าเชื่อถือ 5 ระดับ, ภาพ Lead `loading="eager"` + `fetchPriority="high"`, ปลด clamp บน `ก++` |
+| `frontend/src/components/ReaderModal.tsx` | หน้าต่างอ่านละเอียด 4 ชั้น, แถบหมายเหตุพรีปรินต์/สื่อรอยืนยัน/ข่าวลือ, ปุ่มแชร์ลิงก์/คัดลอก/บันทึก, คีย์บอร์ด `← / → / Esc`, Focus Trap |
+| `frontend/src/components/FooterInfoModal.tsx` | หน้าต่างความโปร่งใสท้ายเว็บ (เกี่ยวกับ AINEWS / แหล่งข่าว & เกณฑ์ตรวจสอบ / แจ้งแก้ไข) |
+| `frontend/src/components/BroadsheetSkeleton.tsx` | Skeleton ระหว่างโหลดครั้งแรกและรอ Hydrate คลังย้อนหลัง (ป้องกันแฟลชเลข `0`) |
+| `frontend/src/components/ErrorBoundary.tsx` | React Error Boundary กันหน้าขาวเมื่อเกิด Runtime Error |
+| `frontend/scripts/qa-regression.mjs` | ชุด Automated QA Regression Test (รันผ่าน `npm test`, ตรวจครบ 6 Suites / 15 Invariants) |
+| `frontend/vercel.json` & `frontend/public/_headers` | Security Headers (CSP, HSTS, `X-Frame-Options: DENY`, `Referrer-Policy`) |
+
+### 2.3 Database & CI (`supabase/`, `.github/`)
+- `supabase/schema.sql` — DDL สร้างตาราง `news_items`, `pipeline_runs`, Constraints, Indexes และ RLS
+- `supabase/security_hardening.sql` — สคริปต์ปิด public read บน `pipeline_runs`, revoke write สิทธิ์ `anon`, pin `search_path`, ตั้ง `statement_timeout = '3s'`
+- `.github/workflows/daily_news_pipeline.yml` — Workflow รันรายวัน (แยก Step `--dry-run` ไม่ส่ง Write Secrets, ตรวจ Validate Inputs ป้องกัน Injection)
 
 ---
 
-## 5. สถานะการพัฒนาและโหมดทดสอบ
+## 3. กฎสำคัญของระบบ (Core Design Invariants — ห้ามทำลายเมื่อแก้โค้ด)
 
-- **โครงสร้างทั้งหมดสร้างเสร็จและทดสอบครบแล้ว:**
-  - โหมด **`--dry-run`** (`python -m pipeline.main --dry-run`): ทดสอบดึงข่าวสดจาก 15 RSS Feeds + Hacker News + Lobste.rs + ภาพปก 3 ด่านได้จริงโดยไม่เสียค่า AI (`$0`)
-  - ตัวตรวจฐานข้อมูล (`python -m pipeline.db.check_connection`): ยืนยันการเชื่อมต่อ Supabase และความพร้อมของตาราง
-  - ฝั่งหน้าเว็บ (`frontend/`): เชื่อมต่อ Supabase สดอัตโนมัติ (และมี Mock Data สำรองหากฐานข้อมูลยังว่าง) พร้อม Build ขึ้น Vercel / Cloudflare Pages ทันที
+1. **Single Source of Truth ด้านเวลา (`Asia/Bangkok` + `published_at` + ค.ศ.):**
+   - ทั้งโหมด **รายวัน**, **รายสัปดาห์ (`YYYY-WNN`)**, **ช่วงต้น/ปลายสัปดาห์ (`จ.–พฤ.` / `ศ.–อา.`)** และป้ายวันที่ใน Modal ต้องคำนวณจาก `published_at` ในโซนเวลา `Asia/Bangkok` เสมอ (ห้ามใช้ `created_at` หรือเวลาที่บอทรัน)
+   - ใช้ระบบปี **ค.ศ. (`2026`)** ตลอดทั้งเว็บและใน Prompt Stage 2 เพื่อไม่ให้ปน พ.ศ./ค.ศ.
+2. **ลำดับความสำคัญของ URL State (`URL Query > localStorage > Default`):**
+   - Query ที่รองรับ: `mode`, `date`, `week`, `cycle`, `tab`, `company`, `sort`, `q`, `scope`, `saved`, `news`
+   - หากเปิดลิงก์ตรงที่มี `?date=` ต้องบังคับเข้าโหมดรายวันเสมอแม้ `localStorage` จะจำ `weekly` ไว้
+   - หาก `?news=<slug>` ไม่มีอยู่ในคลังหลังโหลดครบ ต้องแสดงแจ้งเตือนและลบ `news` ออกจาก URL ด้วย `replaceState`
+3. **ป้ายความน่าเชื่อถือ 5 ระดับ (`getNewsTrustInfo`):**
+   - `official` (`ยืนยันทางการ` / มือถือ: `ทางการ`) — เฉพาะประกาศทางการจากบริษัท/หน่วยงาน (`is_official: true` ที่ไม่ใช่ ArXiv/Code Repo)
+   - `preprint` (`พรีปรินต์ ArXiv · ยังไม่ผ่าน Peer Review`) — งานวิจัยบน ArXiv/bioRxiv/OpenReview หรือข้อความระบุพรีปรินต์ (ห้ามติดป้ายยืนยันทางการ)
+   - `multi_press` / `press` (`รายงานจากสื่อหลายสำนัก` / `สื่อเทคโนโลยี`)
+   - `press_unconfirmed` (`สื่อรายงาน · รอยืนยัน`) — รายงานสื่อที่อ้างแหล่งข่าวนิรนามหรือมีคำว่า `[ลือ]`
+   - `rumor` (`Rumor Radar · ยังไม่ยืนยันทางการ`) — แยกคอลัมน์เด็ดขาด
+4. **3-Way Rumor-vs-Verified Deconfliction & Status Isolation:**
+   - ห้ามผสม `verified` และ `rumor` ใน Chunk/Cluster เดียวกัน
+   - ลบข่าวลือเก่าผ่าน `superseded_rumor_slugs` โดยล็อกเงื่อนไข `status = 'rumor'` + UUID ของข่าวลือจริงเท่านั้น
+5. **ความปลอดภัยห้ามลดทอน:**
+   - ห้ามใช้ `SUPABASE_SERVICE_ROLE_KEY` ฝั่ง `frontend/` เด็ดขาด (`supabase.ts` มีตัวบล็อก JWT ที่ไม่ใช่ `role === 'anon'`)
+   - การดึง HTTP ภายนอกใน Python ทุกจุดต้องผ่าน `pipeline/ingestion/http_safety.py` เสมอ
+   - การเรนเดอร์ลิงก์/ภาพฝั่ง Frontend ต้องผ่าน `frontend/src/lib/urlSafety.ts` เสมอ
+
+---
+
+## 4. การตั้งค่าบริการภายนอกและตัวแปรสภาพแวดล้อม (Ops & Deployment Handover)
+
+### 4.1 Environment Variables & Secrets (ดูแม่แบบใน `.env.example`)
+- **GitHub Repository Secrets (`Settings → Secrets and variables → Actions`):**
+  - `ANTHROPIC_API_KEY` — คีย์ Anthropic API
+  - `SUPABASE_URL` — URL โปรเจกต์ Supabase
+  - `SUPABASE_SERVICE_ROLE_KEY` — Service Role / Secret Key (ใช้เขียน DB ใน GitHub Actions เท่านั้น)
+  - *(Optional)* `REDDIT_CLIENT_ID`, `REDDIT_CLIENT_SECRET`
+- **GitHub Repository Variables (Optional Overrides):**
+  - `STAGE1_MODEL` (ค่าเริ่มต้น `claude-haiku-5-5`)
+  - `STAGE2_MODEL` (ค่าเริ่มต้น `claude-sonnet-5-5`)
+  - `STAGE2_THINKING_BUDGET` (ค่าเริ่มต้น `4000`)
+- **Vercel Project Environment Variables (`Root Directory = frontend`):**
+  - `VITE_SUPABASE_URL`
+  - `VITE_SUPABASE_ANON_KEY` (Public Anon/Publishable Key เท่านั้น)
+
+### 4.2 ตารางรันอัตโนมัติ (`cron-job.org` → GitHub Actions)
+- ระบบ **ไม่ใช้** GitHub Actions `on: schedule` เนื่องจากมีอาการคิวดีเลย์หลายชั่วโมง
+- ใช้ **[cron-job.org](https://cron-job.org)** ตั้งเวลา **ทุกวัน 04:15 น. (Asia/Bangkok)** ยิง HTTP `POST`:
+  - **URL:** `https://api.github.com/repos/aiy157/AinewsByPP/actions/workflows/daily_news_pipeline.yml/dispatches`
+  - **Headers:** `Authorization: Bearer <Fine-Grained PAT with Actions: Read & Write>`, `Accept: application/vnd.github+json`, `X-GitHub-Api-Version: 2022-11-28`, `User-Agent: cron-job-org`
+  - **Body:** `{"ref":"main","inputs":{"batch_type":"auto","lookback_hours":"28","dry_run":false}}`
+- **หมายเหตุสำหรับผู้รับช่วงต่อ:** หาก GitHub Fine-Grained PAT หมดอายุ ให้สร้าง PAT ใหม่ (สิทธิ์เฉพาะ repo นี้ + `Actions: Read and write`) แล้วนำไปอัปเดตใน Header ของ `cron-job.org`
+
+### 4.3 การบำรุงรักษา Supabase (Run-Once SQL)
+- เมื่อตั้งโปรเจกต์ใหม่: รัน `supabase/schema.sql` ตามด้วย `supabase/security_hardening.sql` ใน **Supabase → SQL Editor**
+- ต้นทุนประมาณการ: **~$4–$6 / เดือน** (Anthropic Batch API 50% off + Prompt Caching + URL Pre-Dedup), ส่วน Supabase / GitHub Actions / Vercel / cron-job.org อยู่ที่ **$0 (Free Tier)**
+
+---
+
+## 5. คำสั่งรันและตรวจสอบก่อน Deploy (Verification Commands)
+
+### Frontend (`c:\dev\Ainews\frontend`)
+```bash
+npm install
+npm test          # รัน Automated QA Regression Suite (6 suites / 15 invariants)
+npx tsc --noEmit  # ตรวจ TypeScript strict
+npm run build     # Production build -> frontend/dist
+npm run preview   # พรีวิว production build ที่ http://localhost:4173
+```
+
+### Backend Pipeline (`c:\dev\Ainews`)
+```bash
+# ตรวจ Syntax ทุกไฟล์สำคัญ
+.venv\Scripts\python -m py_compile pipeline/main.py pipeline/schemas.py pipeline/prompts.py pipeline/config.py pipeline/db/supabase_client.py pipeline/ingestion/rss_fetcher.py pipeline/ingestion/community_rumor_fetcher.py pipeline/ingestion/deduplicator.py pipeline/ingestion/http_safety.py
+
+# ทดสอบการเชื่อมต่อ Supabase
+.venv\Scripts\python -m pipeline.db.check_connection
+
+# ทดสอบดึงข่าวสดและภาพปก (ฟรี $0 ไม่เรียก Anthropic และไม่เขียน DB)
+.venv\Scripts\python -m pipeline.main --dry-run
+
+# รัน Production เต็มระบบ (มีค่าใช้จ่าย Anthropic API)
+.venv\Scripts\python -m pipeline.main
+```
+
+---
+
+## 6. ประวัติการอัปเดตสำคัญ (Changelog Highlights)
+- **v2.3 (ธ.ค. 2026 — Handover Ready):** ปิดบั๊ก QA ครบทุกชุด (`Qa_test01.md` 15/15 + รอบก่อนหน้า 3 รอบ, `0` Console Error, `0` HTTP 4xx/5xx): คำนวณสัปดาห์/ช่วงวันตาม `published_at` เวลาไทยทั้งหน้าเว็บและ Pipeline, จัดลำดับ URL > localStorage, Custom `EditorialSelect`, แท็บเลื่อนได้ด้วย `ResizeObserver`, Mobile Filter Drawer กะทัดรัด, การ์ด `<a href>` รองรับ Middle-click, ลิงก์ความโปร่งใสใน Footer + `FooterInfoModal`, ป้ายพรีปรินต์ ArXiv ครบ 100%, และชุด `npm test` Regression Suite
+- **v2.2 (พ.ย. 2026):** ยกระดับสู่ Daily Sonnet 5.5 + 3-Way Rumor-vs-Verified Graduation + Security Hardening เต็มระบบ (CI/CD, SSRF, CSP, RLS, XSS, XML Escaping) + Brand Logo & SVG Favicon

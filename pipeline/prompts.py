@@ -1,23 +1,23 @@
 """
-Ainews — Prompt Engineering Module & Deterministic Guardrail Validators (v2.2 — Daily Ultra-Deep Edition).
+Ainews — Prompt Engineering Module & Deterministic Guardrail Validators (v2.3 — Daily Ultra-Deep Edition).
 
 Provides:
   - Cache-friendly static System Prompts for Stage 1 (Haiku 5.5) and Stage 2 (Sonnet 5.5 / Opus 5.5)
     engineered for maximum lossless technical depth and analytical clarity without hallucination
-  - XML-sandboxed User Message builders with tag-escape Prompt Injection defense
+  - XML-sandboxed User Message builders with JSON unicode `<`/`>` tag-escape Prompt Injection defense
   - Claude 5.5 native Anthropic Messages / Message Batches API request parameter builders
     (Adaptive Thinking + effort, zero deprecated `temperature`, anti-truncation token headroom)
   - 3-Way Rumor-vs-Verified Deconfliction & Cross-Day Rumor Graduation (`superseded_rumor_slugs`)
-  - Deterministic post-generation audit gates (URL/image provenance, verified/rumor
-    isolation, 5-dimension Thai prefix contract, Markdown leakage, slug uniqueness,
-    and shallow-summary depth warnings)
+  - Category-adaptive 3-to-5 Thai section headings (anti-filler rule, Common Era year consistency)
+  - Deterministic post-generation audit gates (URL/extra_source_urls/image provenance, verified/rumor
+    isolation, section prefix contract, Markdown leakage, slug uniqueness, and depth warnings)
 
 Strictly aligned with:
   - pipeline/schemas.py (Stage1BatchOutput, Stage2EditorialOutput)
   - supabase/schema.sql (CHECK constraints & UNIQUE (week_id, batch_type, cluster_slug))
   - frontend/src/components/ReaderModal.tsx (splitSectionTitleAndBody colonIdx <= 46)
   - frontend/src/components/RichThaiText.tsx (plain text + numeric/quote emphasis regex)
-  - frontend/src/components/NewsCard.tsx (key_facts[:3] featured preview & line-clamp)
+  - frontend/src/components/NewsCard.tsx (key_facts[:3] featured preview & word-boundary teaser)
 """
 
 from __future__ import annotations
