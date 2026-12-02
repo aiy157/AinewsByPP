@@ -69,7 +69,7 @@ Ainews/
 │   ├── config.py                      # .env loader & Asia/Bangkok (UTC+7) 28h windowing
 │   ├── schemas.py                     # Pydantic contracts + per-item ICT week/cycle derivation
 │   ├── sources.py                     # Curated 15 RSS feeds & allowed_link_domains registry
-│   ├── prompts.py                     # Cacheable v2.3.0 prompts, XML sandboxing & Audit Gates 1–2
+│   ├── prompts.py                     # Cacheable v2.4.2 prompts, XML sandboxing, plain-Thai research takeaways & Gates 1–2
 │   ├── main.py                        # Pipeline orchestrator (--dry-run, --batch-type, --lookback-hours)
 │   ├── requirements.txt
 │   ├── ingestion/
@@ -99,6 +99,7 @@ Ainews/
 │       │                              # RichThaiText, ErrorBoundary
 │       ├── lib/
 │       │   ├── editorialUtils.ts      # ICT dates/weeks, 5-tier trust badges, search, URL state
+│       │   ├── researchGlossary.ts    # Curated plain-Thai AI/ML jargon glossary for research modals
 │       │   ├── supabase.ts            # Anon-only JWT guard + 2-phase progressive Supabase fetch
 │       │   └── urlSafety.ts           # Strict http(s) URL & image sanitizer
 │       ├── data/mockNews.ts           # Offline Thai preview dataset

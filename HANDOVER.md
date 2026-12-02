@@ -71,30 +71,26 @@
 | **27 พ.ย. 2026** | `3e51ee0`, `5d715e1`, `a0ebcb2` | **Black-Box QA ชุดที่ 1 (3 รอบ — ปิดครบ 18 + 9 + 2 ข้อ):**<br>- เจ้าของงานยืนยัน 3 กฎหลัก: (1) โหมดรายวันกรองตรงตาม `published_at` เวลาไทย 100%, (2) ใช้ **ปี ค.ศ. (`2026`)** ทั้งเว็บและเนื้อหา, (3) ลบ seed เก่า `2026-W47`<br>- เพิ่มโหลด 2 จังหวะ (24 ข่าวล่าสุด → โหลดคลังเบื้องหลัง) + `BroadsheetSkeleton` (โหลดเร็วขึ้นจาก 5.7 วิ → 1.3 วิ)<br>- เพิ่ม URL Routing + ปุ่ม Back + แชร์ลิงก์, ค้นหาหลายคำ AND ทั้งคลัง, แยกป้าย **`พรีปรินต์ ArXiv · ยังไม่ผ่าน Peer Review`** ครบ 100%, เพิ่มแผง **`อ่านต่อฉบับก่อนหน้า`** เมื่อวันล่าสุดมี < 3 ข่าว, ล้าง filler เก่าในบทความ, ปุ่มมือถือ 44px, เพิ่ม `npm test` (`qa-regression.mjs`) |
 | **1 ธ.ค. 2026** | `23845ed`, `b89d10e` | **Black-Box QA ชุดที่ 2 (`Qa_test01.md` 15 ข้อ → ตรวจซ้ำ `Qa_test02_regression.md`):**<br>- เจ้าของงานยืนยัน 2 กฎเพิ่ม: (1) **แสดงปุ่มแท็กบริษัทครบทุกค่ายเหมือนเดิม** แต่เพิ่มคอนทราสต์สถานะ `disabled` ให้อ่านชัดทั้ง Light/Dark Mode, (2) คง **ค้นหาทั้งคลังเป็นค่าเริ่มต้น** พร้อมสวิตช์ `[ทั้งคลัง \| ฉบับนี้]` ติดช่องค้นหาและเปลี่ยนป้าย Dropdown วันที่เป็น `ค้นหาทุกวัน (ทั้งคลัง)`<br>- แก้ `QA-CRIT-01` (คำนวณสัปดาห์/ช่วงวันจาก `published_at` เวลาไทยทั้ง Frontend และ `schemas.py`), `QA-CRIT-02` (`URL > localStorage`), สร้าง `EditorialSelect.tsx` แทน `<select>`, `ResizeObserver` ปุ่มเลื่อนแท็บทุกขนาดจอ, Mobile `ตัวกรอง` Drawer, การ์ด `<a href="?news=...">` รองรับ Middle-click, เพิ่ม `FooterInfoModal.tsx`, เพิ่ม `extra_source_urls` + batch URL dedup ใน Pipeline และอัปเดต `Project detail.md` + `README.md` |
 | **1 ธ.ค. 2026 (รอบ 3)** | `78f3171` | **QA Verification รอบที่ 3 (`Qa_test03_final.md`) + เสริม Rumor Graduation & Backfill:**<br>- ปิด `QA-R3-MAJ-01`: สลับธีมแบบ Atomic 1-Frame (`useLayoutEffect` + `html.theme-switching` + ลบ `transition-all` บนการ์ด/ปุ่มเลื่อนแท็บและ `transition` บน `body`)<br>- ปิด `QA-R3-MIN-01`: ล็อก `shrink-0 whitespace-nowrap` ให้โลโก้ `AINEWS` และซ่อนคำ `"บันทึก"` ใต้ `375px` เพื่อให้จอ `360×800` ไม่ตัดตัว `S`<br>- ปิด `QA-R3-MIN-02`: แสดง `กำลังโหลด...` บนวัน/สัปดาห์ขอบตัดระหว่าง Hydrate, แสดง `tldr_th` เต็มบน Hero Card + ปรับ `truncateThaiAtWordBoundary`, แยกป้าย `บทความต้นทาง` vs `กระทู้คอมมูนิตี้` ใน `ReaderModal.tsx`<br>- แก้บั๊ก `stage1_haiku.py` ที่เคยตัด `extra_source_urls` ทิ้ง, ขยาย Rumor-to-Official Graduation เป็น 30 วัน + Asymmetric URL Pre-Dedup + Exact URL Graduation ใน `stage2_opus.py`, เพิ่ม `pipeline/db/backfill_rumor_sources.py`, และรันยืนยัน `security_hardening.sql` ครบ 4/4 บน Production DB |
-| **1 ธ.ค. 2026 (รอบ 4)** | *(รอบล่าสุด)* | **QA Round 4 Polish (`Qa_test04.md` — คะแนน `9.1/10` → เก็บงาน Minor 4/4):**<br>- ปิด `QA-R4-MIN-01`: รัน `backfill_rumor_sources.py --apply` บน Production DB (อัปเกรดใช้ HN Algolia lightweight endpoint `tags=story,story_<id>`) เติมลิงก์ `บทความต้นทาง` ให้แถวข่าวลือเก่าครบแล้ว<br>- ปิด `QA-R4-MIN-02`: เปลี่ยนชื่อบริษัทบน `NewsCard.tsx` เป็นแท็ก pill เล็ก ไม่มีจุดคั่น `·` ลอยค้างบน `360×800`<br>- ปิด `QA-R4-MIN-03`: เพิ่ม `compactLabel` (`W49 · 30 พ.ย.–6 ธ.ค.`) บน `EditorialSelect.tsx`/`FilterBar.tsx` สำหรับจอมือถือ `<640px`<br>- ปิด `QA-R4-MIN-04`: เสริมกฎคำเชื่อมประโยคที่ 2 ใน `tldr_th` และพาดหัวภาษาไทยอ่านง่ายสำหรับ `benchmarks_testing` ใน `prompts.py` |
+| **1 ธ.ค. 2026 (รอบ 4)** | `7331ba3`, `6b0269c` | **QA Round 4 Polish (`Qa_test04.md` — คะแนน `9.1/10` → เก็บงาน Minor 4/4):**<br>- ปิด `QA-R4-MIN-01`: รัน `backfill_rumor_sources.py --apply` บน Production DB (อัปเกรดใช้ HN Algolia lightweight endpoint `tags=story,story_<id>`) เติมลิงก์ `บทความต้นทาง` ให้แถวข่าวลือเก่าครบแล้ว<br>- ปิด `QA-R4-MIN-02`: เปลี่ยนชื่อบริษัทบน `NewsCard.tsx` เป็นแท็ก pill เล็ก ไม่มีจุดคั่น `·` ลอยค้างบน `360×800`<br>- ปิด `QA-R4-MIN-03`: เพิ่ม `compactLabel` (`W49 · 30 พ.ย.–6 ธ.ค.`) บน `EditorialSelect.tsx`/`FilterBar.tsx` สำหรับจอมือถือ `<640px` พร้อมจูน padding ให้แสดงครบไม่ตัดคำ<br>- ปิด `QA-R4-MIN-04`: เสริมกฎคำเชื่อมประโยคที่ 2 ใน `tldr_th` และพาดหัวภาษาไทยอ่านง่ายสำหรับ `benchmarks_testing` ใน `prompts.py` |
+| **2 ธ.ค. 2026 (รอบ 6)** | `d55278e`, `a5aa3d7`, *(รอบล่าสุด)* | **QA Round 6 Sign-Off (`Qa_test06.md` — คะแนน `9.7/10` → ปิด `QA-R6-MIN-01`):**<br>- ยืนยันผลรอบข่าวใหม่ `1–2 ธ.ค. 2026` บน Production: แบ่งวัน/สัปดาห์ `W49` (28 ข่าว) แม่นยำ 100%, ข่าวลือ Anthropic ถูกอัปเกรด/ลบเป็นข่าวทางการอัตโนมัติไม่ซ้ำซ้อน, และสำนวนเชื่อมประโยคผ่านทุกใบ<br>- ปิด `QA-R6-MIN-01`: เพิ่ม `frontend/src/lib/researchGlossary.ts` + กล่อง `เข้าใจง่ายใน 1 ประโยค` และ `ศัพท์เทคนิคในบทความนี้` ใน `ReaderModal.tsx` (ครอบคลุมทันทีทั้งงานวิจัยเก่าอย่าง `TesseraKV`/`JS²` และข่าวใหม่), อัปเกรด `prompts.py` (`v2.4.2`) เพิ่มหัวข้อบังคับ `เข้าใจง่ายใน 1 ประโยค:` + วงเล็บอธิบายศัพท์วิจัยครั้งแรกที่ปรากฏในหมวด `benchmarks_testing` พร้อม Gate 2 check |
 
 ---
 
 ## 4. สถานะปัจจุบันของช่วง "ทดสอบและแก้ไข" (Current QA Status & Pending Work)
 
-### 4.1 ผลตรวจล่าสุด (`Qa_test04.md` — 1 ธ.ค. 2026 บน https://ainews-by-pp.vercel.app/)
-- **🟢 Production-Ready (`9.1 / 10`):** ผ่านครบ 100% ทุกข้อจากรอบ 3 (`QA-R3-MAJ-01`, `QA-R3-MIN-01`, `QA-R3-MIN-02`), `0` Critical, `0` Major, `0` Console/Network/Image Errors
-- **🔧 ปิด Minor 4/4 จากรอบ 4 แล้ว:** `QA-R4-MIN-01` (Backfill ลิงก์บทความต้นทาง HN ลง Production DB แล้ว), `QA-R4-MIN-02` (แท็กบริษัทแบบ pill เล็ก), `QA-R4-MIN-03` (`W49 · 30 พ.ย.–6 ธ.ค.` บนจอ `<640px`), `QA-R4-MIN-04` (เสริมกฎคำเชื่อม `tldr_th` และพาดหัววิจัยใน `prompts.py`)
+### 4.1 ผลตรวจล่าสุด (`Qa_test06.md` — 2 ธ.ค. 2026 บน https://ainews-by-pp.vercel.app/)
+- **🟢 PASSED — Production-Ready (`9.7 / 10`):** รอบข่าวใหม่ `1–2 ธ.ค.` (`W49` 28 ข่าว) ผ่านครบทุกจุด, ข่าวลือ Anthropic อัปเกรดเป็นข่าวทางการอัตโนมัติไม่ซ้ำซ้อน, สำนวนบทสรุปลื่นไหล, `0` Critical, `0` Major, `0` Console/Network/Image Errors
+- **🔧 ปิดรายการสุดท้าย `QA-R6-MIN-01` แล้ว:** เพิ่ม `researchGlossary.ts` + กล่อง `เข้าใจง่ายใน 1 ประโยค` และ `ศัพท์เทคนิคในบทความนี้` ใน `ReaderModal.tsx` พร้อมอัปเกรด `prompts.py` (`v2.4.2`) บังคับหัวข้อ `เข้าใจง่ายใน 1 ประโยค:` และวงเล็บคำอธิบายศัพท์วิจัยครั้งแรกที่ปรากฏ
 
 ### 4.2 งานคงค้างและสิ่งที่ต้องทำต่อในช่วงทดสอบและแก้ไข (Actionable Backlog)
 
 #### A. งานฝั่งข้อมูลและ Operations ที่ต้องยืนยัน / ทำต่อ
 1. ~~**รัน `supabase/security_hardening.sql` บน Production DB:**~~ ✅ **เสร็จสมบูรณ์และยืนยันแล้ว (1 ธ.ค. 2026)** (`anon_can_read_runs = false`, `anon_can_write_news = false`, `search_path = ""`, `anon statement_timeout = 3s`)
 2. ~~**รันสคริปต์ Backfill ลิงก์บทความต้นทาง HN (`pipeline/db/backfill_rumor_sources.py`):**~~ ✅ **รัน `--apply --prune-confirmed-rumors` บน Production DB เรียบร้อยแล้ว (1 ธ.ค. 2026)**
-3. **ตรวจผลรัน Cron รอบถัดไป (04:15 น. ICT):**
-   - ตรวจ GitHub Actions Run ล่าสุดเพื่อยืนยัน 4 พฤติกรรมใหม่บนข้อมูลจริง:
-     1. ข่าวใหม่ที่เผยแพร่วันอาทิตย์หรือวันพฤหัสบดี ถูกบันทึก `week_id` และ `batch_type` ตรงกับเวลาไทย 100% (`derive_ict_week_and_cycle`)
-     2. ข่าว `Rumor Radar` จาก Hacker News / Lobste.rs ที่ลิงก์บทความภายนอก แสดง **ทั้ง `บทความต้นทาง` และ `กระทู้คอมมูนิตี้`** ใน Modal (ผ่าน `stage1_haiku.py` + `stage2_opus.py`)
-     3. เมื่อข่าวลือ (ย้อนหลังสูงสุด 30 วัน) ได้รับการยืนยันหรือเปิดตัวทางการจาก Official ระบบลบข่าวลือเก่าและแสดงเฉพาะข่าวจริงจากทางการอัตโนมัติ
-     4. บทความใหม่ในหมวด `policy_rules` / `partnerships_deals` / `benchmarks_testing` ใช้หัวข้อตรงหมวด 3–5 ข้อ, `tldr_th` มีคำเชื่อมประโยคที่ 2 ชัดเจน, และพาดหัววิจัยอ่านเข้าใจง่ายสำหรับผู้อ่านทั่วไป
+3. ~~**ตรวจผลรัน Cron รอบใหม่ (04:15 น. ICT):**~~ ✅ **ยืนยันแล้วใน `Qa_test06.md` (2 ธ.ค. 2026)** — แบ่งวัน/สัปดาห์ `W49` ตรง 100%, Rumor Graduation ลบข่าวลือ Anthropic เดิมเมื่อมีแถลงการณ์ทางการทำงานจริง, และสำนวนเชื่อมประโยคลื่นไหลทุกใบ
 
 #### B. งานขัดเกลา UI/UX ที่ยังติดตามผลหลัง Deploy
-1. **`QA-MIN-06 Polish` (คำอธิบายศัพท์เทคนิควิจัย):** ใน `prompts.py` เพิ่มแนวทางให้แทรกคำอธิบายไทยสั้นๆ สำหรับศัพท์วิจัยยากๆ แล้ว (เช่น `Indirect Prompt Injection`) — รอสังเกตคุณภาพจากรอบรันถัดไปว่าผู้อ่านทั่วไปเข้าใจง่ายขึ้นหรือต้องปรับ Prompt เพิ่มเติม
+1. **`QA-R6-MIN-01` (ตรวจสอบกล่อง `เข้าใจง่ายใน 1 ประโยค` จาก Cron รอบถัดไป):** ฝั่ง Frontend แสดงพจนานุกรม `ศัพท์เทคนิคในบทความนี้` บนงานวิจัยเก่า (`TesseraKV`, `JS²`) ทันทีแล้ว ส่วนกล่อง `เข้าใจง่ายใน 1 ประโยค` + วงเล็บอธิบายศัพท์ในเนื้อหาจาก `prompts.py v2.4.2` จะปรากฏอัตโนมัติในงานวิจัยรอบ Cron ถัดไป
 
 #### C. ข้อเสนอแนะการทดสอบรอบต่อไป (Next QA Pass)
 - ทดสอบ **Security / RLS Verification** บน Production (ยืนยัน `pipeline_runs` ปิดสิทธิ์ `anon`, ทดลองยิง `INSERT/UPDATE/DELETE` ด้วย anon key ต้องถูกบล็อก, ตรวจ CSP/HSTS headers บน `ainews-by-pp.vercel.app`)
@@ -135,7 +131,7 @@
 
 | พื้นที่ | ไฟล์สำคัญ |
 | :--- | :--- |
-| **Frontend Core** | `frontend/src/App.tsx`, `frontend/src/lib/editorialUtils.ts`, `frontend/src/lib/supabase.ts`, `frontend/src/lib/urlSafety.ts`, `frontend/src/types/news.ts` |
+| **Frontend Core** | `frontend/src/App.tsx`, `frontend/src/lib/editorialUtils.ts`, `frontend/src/lib/researchGlossary.ts`, `frontend/src/lib/supabase.ts`, `frontend/src/lib/urlSafety.ts`, `frontend/src/types/news.ts` |
 | **Frontend UI** | `frontend/src/components/Header.tsx`, `TabNavigation.tsx`, `FilterBar.tsx`, `EditorialSelect.tsx`, `NewsCard.tsx`, `ReaderModal.tsx`, `FooterInfoModal.tsx`, `BroadsheetSkeleton.tsx`, `RichThaiText.tsx`, `ErrorBoundary.tsx` |
 | **Frontend Security & Tests** | `frontend/vercel.json`, `frontend/public/_headers`, `frontend/scripts/qa-regression.mjs` (`npm test`) |
 | **Backend Pipeline** | `pipeline/main.py`, `config.py`, `sources.py`, `schemas.py`, `prompts.py` |

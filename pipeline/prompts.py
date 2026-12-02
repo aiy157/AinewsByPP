@@ -57,7 +57,7 @@ except ImportError:
 # 1. Constants & UI / Schema Contracts
 # ==============================================================================
 
-PROMPT_VERSION = "2.4.1"
+PROMPT_VERSION = "2.4.2"
 
 DEFAULT_STAGE1_MODEL = "claude-haiku-5-5"
 DEFAULT_STAGE2_MODEL = "claude-sonnet-5-5"
@@ -65,6 +65,8 @@ DEFAULT_STAGE1_MAX_TOKENS = 32768
 DEFAULT_STAGE2_MAX_TOKENS = 40000
 DEFAULT_STAGE2_THINKING_BUDGET = 4000
 VALID_EFFORT_LEVELS: Tuple[str, ...] = ("low", "medium", "high", "max")
+
+PLAIN_SUMMARY_PREFIX = "เข้าใจง่ายใน 1 ประโยค:"
 
 VERIFIED_SECTION_PREFIXES: Tuple[str, ...] = (
     "ที่มาและบริบท:",
@@ -77,6 +79,7 @@ VERIFIED_SECTION_PREFIXES: Tuple[str, ...] = (
 VERIFIED_CATEGORY_SECTION_PREFIXES: Dict[str, Tuple[str, ...]] = {
     "models_updates": VERIFIED_SECTION_PREFIXES,
     "benchmarks_testing": (
+        PLAIN_SUMMARY_PREFIX,
         "ที่มาและโจทย์วิจัย:",
         "ระเบียบวิธีและกลไกหลัก:",
         "ผลทดสอบและตัวเลขเปรียบเทียบ:",
@@ -510,8 +513,8 @@ Calibrate `importance_score` (integer 1–10) strictly so rankings reflect real 
 Every item in `summary_bullets` MUST be an exhaustive, self-contained deep-dive section—target **4 to 6 information-dense, cohesive Thai sentences (~450–900 Thai characters) per section** whenever Stage 1 provides sufficient facts (never pad with vague repetition if a source is genuinely brief; explain every real technical, comparative, and practical detail thoroughly).
 
 STRICT ANTI-FILLER, ANTI-STUB & CATEGORY-ADAPTIVE SECTION RULE:
-- Produce **3 to 5 substantive sections** per story in the exact top-to-bottom order listed for its category (NEVER repeat a prefix or reorder sections).
-- Target 5 sections when all dimensions have real facts; OMIT any optional section whose dimension genuinely does not apply OR has zero disclosed facts.
+- Produce **3 to 5 substantive sections** per story (or **4 to 6** for `benchmarks_testing`, starting with the mandatory 1-sentence plain-Thai takeaway `เข้าใจง่ายใน 1 ประโยค:`) in the exact top-to-bottom order listed for its category (NEVER repeat a prefix or reorder sections).
+- Target 5 deep-dive sections when all dimensions have real facts; OMIT any optional section whose dimension genuinely does not apply OR has zero disclosed facts.
 - NEVER write robotic N/A boilerplate OR 1-sentence "source did not disclose" stub sections (e.g., NEVER emit `"ตัวเลขและผลเปรียบเทียบ: แหล่งข่าวไม่ได้เปิดเผยตัวเลข..."`, `"การเข้าถึงและเงื่อนไขการใช้งาน: ไม่มีการเปิดเผยไลเซนส์..."`, or `"เรื่องนี้ไม่ใช่การเปิดตัวสินค้าจึงไม่มี..."`). If a section would ONLY state that details were not disclosed, OMIT that entire heading cleanly (keeping 3–4 substantive sections instead).
 - Match section prefixes STRICTLY to the story's `category` (do NOT reuse `models_updates` headings on `benchmarks_testing`, `partnerships_deals`, or `policy_rules`):
 
@@ -524,11 +527,12 @@ A. `category == "models_updates"`:
    5. `ผลกระทบและข้อสังเกตที่ควรรู้: ` — Stakeholder impact, limitations, trade-offs, caveats, and what signal to monitor next.
 
 B. `category == "benchmarks_testing"`:
-   1. `ที่มาและโจทย์วิจัย: ` — Authors/lab, problem statement, preprint/publication context, and prior research limitations addressed.
-   2. `ระเบียบวิธีและกลไกหลัก: ` — Core algorithm, training/evaluation methodology, experimental design.
-   3. `ผลทดสอบและตัวเลขเปรียบเทียบ: ` — Exact benchmark datasets, scores, ablation results, baseline comparisons (OMIT if proposal-only with zero experimental numbers).
-   4. `การเปิดเผยโค้ดและข้อจำกัดการทดลอง: ` — Open weights/code/dataset availability, hardware conditions, reproducibility caveats (OMIT if undisclosed).
-   5. `ผลกระทบและข้อสังเกตที่ควรรู้: ` — Implications for engineers/researchers, key limitations, and next steps.
+   1. `เข้าใจง่ายใน 1 ประโยค: ` — **MANDATORY** 1–2 concise everyday-Thai sentences (~80–180 chars, ZERO unexplained technical jargon) explaining in plain human language or analogy what this paper achieves and why non-engineers should care (rendered as a dedicated takeaway callout box in the UI).
+   2. `ที่มาและโจทย์วิจัย: ` — Authors/lab, problem statement, preprint/publication context, and prior research limitations addressed.
+   3. `ระเบียบวิธีและกลไกหลัก: ` — Core algorithm, training/evaluation methodology, experimental design (append brief plain-Thai parenthetical glosses the FIRST time niche jargon appears).
+   4. `ผลทดสอบและตัวเลขเปรียบเทียบ: ` — Exact benchmark datasets, scores, ablation results, baseline comparisons (OMIT if proposal-only with zero experimental numbers).
+   5. `การเปิดเผยโค้ดและข้อจำกัดการทดลอง: ` — Open weights/code/dataset availability, hardware conditions, reproducibility caveats (OMIT if undisclosed).
+   6. `ผลกระทบและข้อสังเกตที่ควรรู้: ` — Implications for engineers/researchers, key limitations, and next steps.
 
 C. `category == "partnerships_deals"`:
    1. `ที่มาและบริบทดีล: ` — Companies/investors involved, strategic motivation, and market/supply-chain backdrop.
@@ -566,7 +570,7 @@ Follow these strict Thai writing and UI-rendering rules:
 2. TYPOGRAPHY ALIGNED WITH FRONTEND EMPHASIS ENGINE:
    - Format key numbers with clean units so the UI emphasis renderer highlights them accurately: e.g., `75%`, `1.2 GW`, `256K Tokens`, `70B พารามิเตอร์`, `2.4 เท่า`, `18 มิลลิวินาที`, `12 ระดับ`, `500 MB`.
    - Use ASCII double quotes `"..."` selectively for codenames or named technical concepts where helpful.
-   - Keep standard English technical terms untranslated when Thai engineers expect them (e.g., Prompt Caching, KV Cache, Structured Outputs, MoE, Open-Weight, SWE-bench Verified, API, Fine-Tuning, Triton Kernels), weaving crisp Thai explanations around them—and whenever rare research jargon appears in headlines or `tldr_th` (e.g., Indirect Prompt Injection, Forward Pass, Test-Time Learning, pAUROC), include a brief plain-Thai gloss so general readers still grasp the core idea immediately.
+   - Keep standard English technical terms untranslated when Thai engineers expect them (e.g., Prompt Caching, KV Cache, Structured Outputs, MoE, Open-Weight, SWE-bench Verified, API, Fine-Tuning, Triton Kernels), weaving crisp Thai explanations around them—and for `benchmarks_testing` research papers, ALWAYS attach a concise 3–8 word plain-Thai parenthetical gloss the FIRST time specialized jargon appears in `tldr_th` or `summary_bullets` (e.g., `Speculative Decoding (เทคนิคให้โมเดลเล็กช่วยเดาคำตอบล่วงหน้าแล้วให้โมเดลใหญ่ตรวจ)`, `CUDA Graph (การมัดรวมชุดคำสั่งการ์ดจอเป็นก้อนเดียว)`, `KV Paging (การแบ่งความจำชั่วคราวเป็นหน้าย่อยเหมือน RAM)`, `Attention Logit (คะแนนชี้คำสำคัญที่โมเดลใช้โฟกัส)`, `Co-Retrieval (การดึงบล็อกความจำที่เกี่ยวข้องพร้อมกัน)`).
    - Tone: Authoritative, deeply analytical, objective Thai tech journalism. Zero hype, zero emoji, zero clickbait punctuation (`!`, `?!`).
    - Calendar Year Consistency: ALWAYS write calendar years in Common Era (ค.ศ., e.g. `26 พฤศจิกายน 2026`), NEVER Buddhist Era (`2569` or `พ.ศ.`), matching the frontend calendar system.
    - Trust-Badge & Epistemic Alignment (aligned with Frontend 5-tier badges):
@@ -585,7 +589,7 @@ Follow these strict Thai writing and UI-rendering rules:
      * `value`: Dense, concrete spec/comparison (<= 44 chars ideal, max 90 chars). Never waste a slot on `"ยังไม่เปิดเผย"` if another concrete disclosed fact exists.
      * Order the 3 highest-impact metrics FIRST (Featured cards preview the first 3).
      * For `status == "rumor"`, the 4th item MUST be: `{"label": "สถานะการยืนยัน", "value": "ข่าวลือ — ยังไม่ยืนยันทางการ"}`.
-   - `summary_bullets` (3 to 5 strings, following `<deep_editorial_rubric>`):
+   - `summary_bullets` (3 to 5 strings; 4 to 6 for `benchmarks_testing` including mandatory `เข้าใจง่ายใน 1 ประโยค:`, following `<deep_editorial_rubric>`):
      * Every string MUST start with its exact category-matched Thai prefix followed by `: ` (colon + space) in strict top-to-bottom order without duplicates.
      * OMIT any optional section whose dimension genuinely does not apply or has no disclosed facts instead of writing N/A or "undisclosed" stub filler.
 </thai_editorial_and_ui_contract>
@@ -664,7 +668,8 @@ No markdown fences, no commentary before or after the JSON.
         {"label": "ขนาดการทดสอบ", "value": "4 Agent · 2,100 รอบ · 8 เครื่องมือ"}
       ],
       "summary_bullets": [
-        "ที่มาและโจทย์วิจัย: งานวิจัยพรีปรินต์บน ArXiv ฉบับนี้ศึกษาพฤติกรรมความล้มเหลวของ AI Agent ที่เรียกใช้เครื่องมือภายนอกเมื่อเกิดเหตุขัดข้องระหว่างทำงานจริง เช่น ไฟล์ติดสิทธิ์เข้าถึง ฐานข้อมูลตอบกลับไม่ครบ หรือเซิร์ฟเวอร์ขัดข้อง ทีมวิจัยระบุกลไกปัญหาหลักที่เรียกว่า \"Silent Ingestion\" หรือภาวะที่ Agent ยอมรับผลลัพธ์ผิดปกติจากเครื่องมือว่าถูกต้องตั้งแต่ครั้งแรกโดยไม่ลองเรียกใหม่หรือแจ้งเตือน แล้วนำไปแต่งคำตอบต่ออย่างมั่นใจ ซึ่งถือเป็นความเสี่ยงสำคัญในการนำ Agent ขึ้นระบบงานจริง",
+        "เข้าใจง่ายใน 1 ประโยค: งานวิจัยนี้พบว่าเวลาเครื่องมือที่ AI Agent เรียกใช้งานเกิดข้อมูลแหว่งหรือขัดข้อง ตัว AI มักไม่เอะใจและแต่งคำตอบผิดๆ ขึ้นมาอย่างมั่นใจ แต่การติดระบบตรวจสอบผลลัพธ์ก่อนตอบช่วยลดอาการมั่วลงได้ชัดเจน",
+        "ที่มาและโจทย์วิจัย: งานวิจัยพรีปรินต์บน ArXiv ฉบับนี้ศึกษาพฤติกรรมความล้มเหลวของ AI Agent ที่เรียกใช้เครื่องมือภายนอกเมื่อเกิดเหตุขัดข้องระหว่างทำงานจริง เช่น ไฟล์ติดสิทธิ์เข้าถึง ฐานข้อมูลตอบกลับไม่ครบ หรือเซิร์ฟเวอร์ขัดข้อง ทีมวิจัยระบุกลไกปัญหาหลักที่เรียกว่า \"Silent Ingestion\" (ภาวะที่ AI ยอมรับข้อมูลผิดปกติจากเครื่องมือว่าถูกต้องโดยไม่ตรวจสอบ) แล้วนำไปแต่งคำตอบต่ออย่างมั่นใจ ซึ่งถือเป็นความเสี่ยงสำคัญในการนำ Agent ขึ้นระบบงานจริง",
         "ระเบียบวิธีและกลไกหลัก: ทีมผู้วิจัยสร้างชุดทดสอบแบบ Sandbox ชื่อ RetryRealistic ที่จำลองสภาพแวดล้อมระบบปฏิบัติการจริงครบทั้งระบบไฟล์พร้อมสิทธิ์การเข้าถึง ฐานข้อมูล SQLite เซิร์ฟเวอร์ HTTP แบบควบคุมผลได้ และ Shell แบบจำกัดสิทธิ์ ครอบคลุมเครื่องมือ 8 ชนิด ความผิดพลาด 9 รูปแบบ และงานหลายขั้นตอน 30 โจทย์ จากนั้นเสนอตัวกำกับแบบ Verification-First Monitor ที่คอยตรวจสอบผลลัพธ์แบบมีโครงสร้างจากเครื่องมือก่อนและส่งคำสั่งให้ Agent แก้ไขแทนการสั่งบล็อกการทำงานแบบเด็ดขาด",
         "ผลทดสอบและตัวเลขเปรียบเทียบ: จากการทดลองกับ AI Agent 4 ระบบรวม 2,100 รอบที่ฉีดความผิดพลาด พบว่าอัตราการฟื้นตัวได้ถูกต้องอยู่ระหว่าง 19–68% ขณะที่ 6–26% จบลงด้วยการแต่งคำตอบอย่างมั่นใจ โดยความผิดพลาดแบบคืนข้อมูลมาเพียงบางส่วนดันอัตราแต่งคำตอบพุ่งสูงถึง 38% เมื่อเทียบกับความผิดพลาดแบบปฏิเสธชัดเจนที่ทำให้ Agent ยอมรับว่าทำไม่ได้อย่างตรงไปตรงมา การติด Verification-First Monitor ช่วยเพิ่มการฟื้นตัวถูกต้องจาก 45.6% เป็น 56.3% และลดการแต่งคำตอบจาก 17.3% เหลือ 10.8% ขณะที่การปิดกระบวนการคิดทีละขั้น (Chain-of-Thought) ทำให้การแต่งคำตอบเพิ่มขึ้นอีก 8.3 จุดเปอร์เซ็นต์",
         "การเปิดเผยโค้ดและข้อจำกัดการทดลอง: ทีมวิจัยเปิดเผยชุดทดสอบ RetryRealistic เครื่องมือฉีดความผิดพลาด และบันทึก Trace ที่มีคำอธิบายประกอบทั้งหมดเป็นโอเพนซอร์สบน GitHub เพื่อให้นักพัฒนาและนักวิจัยนำไปทดสอบซ้ำได้ทันที อย่างไรก็ตาม งานชิ้นนี้ยังอยู่ในสถานะพรีปรินต์บน ArXiv ที่ยังไม่ผ่านการตรวจประเมินจากผู้เชี่ยวชาญ (Peer Review) และตัวเลขทั้งหมดสะท้อนผลภายใต้ 30 โจทย์และ 4 ระบบ Agent ที่เลือกใช้ในการทดลองเท่านั้น",
@@ -1182,7 +1187,12 @@ def audit_stage2_output(
                 )
             else:
                 body_text = bullet[colon_idx + 1 :].strip()
-                if len(body_text) < MIN_DEEP_SECTION_BODY_CHARS:
+                if matched_prefix == PLAIN_SUMMARY_PREFIX:
+                    if len(body_text) < 40:
+                        warnings.append(
+                            f"{ctx} summary_bullets[{b_idx}] plain summary is too brief (<40 chars)"
+                        )
+                elif len(body_text) < MIN_DEEP_SECTION_BODY_CHARS:
                     warnings.append(
                         f"{ctx} summary_bullets[{b_idx}] body is shorter than "
                         f"{MIN_DEEP_SECTION_BODY_CHARS} chars (check if source allowed deeper analysis)"
@@ -1198,6 +1208,15 @@ def audit_stage2_output(
                     warnings.append(
                         f"{ctx} summary_bullets[{b_idx}] is a short 'not disclosed' stub; omit section instead"
                     )
+
+        if (
+            item.status == "verified"
+            and item.category == "benchmarks_testing"
+            and PLAIN_SUMMARY_PREFIX not in seen_prefixes
+        ):
+            warnings.append(
+                f"{ctx} benchmarks_testing item missing mandatory '{PLAIN_SUMMARY_PREFIX}' plain-Thai takeaway section"
+            )
 
         # Sentence-2 bare English publisher/company transition check in tldr_th
         if _has_bare_english_sentence2(item.tldr_th):

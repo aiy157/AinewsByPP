@@ -13,6 +13,8 @@ import {
   Link2,
   Newspaper,
   BookOpen,
+  Lightbulb,
+  ChevronDown,
 } from 'lucide-react';
 import {
   NewsItem,
@@ -31,6 +33,7 @@ import {
   isPreprintSource,
   localizeSectionHeading,
 } from '../lib/editorialUtils';
+import { extractResearchGlossaryTerms } from '../lib/researchGlossary';
 import { RichThaiText, stripRumorPrefix } from './RichThaiText';
 import { FontScale } from './NewsCard';
 
@@ -135,15 +138,17 @@ export const ReaderModal: React.FC<ReaderModalProps> = ({
     'none'
   );
   const [imageFailed, setImageFailed] = useState(false);
+  const [glossaryExpanded, setGlossaryExpanded] = useState(false);
   const copyTimerRef = React.useRef<number | null>(null);
   const dialogRef = React.useRef<HTMLDivElement>(null);
   const scrollRef = React.useRef<HTMLDivElement>(null);
   const previousFocusRef = React.useRef<HTMLElement | null>(null);
 
-  // Reset image error, copy state & scroll position whenever switching stories
+  // Reset image error, copy state, glossary toggle & scroll position whenever switching stories
   useEffect(() => {
     setImageFailed(false);
     setCopiedMode('none');
+    setGlossaryExpanded(false);
     if (copyTimerRef.current !== null) {
       window.clearTimeout(copyTimerRef.current);
       copyTimerRef.current = null;
@@ -266,8 +271,27 @@ export const ReaderModal: React.FC<ReaderModalProps> = ({
   const nonEmptySections = parsedSections.filter(
     (sec) => !isEmptyTemplateFillerBody(sec.rawBody)
   );
-  const sectionsToRender =
+  const allValidSections =
     nonEmptySections.length >= 2 ? nonEmptySections : parsedSections;
+
+  // Extract dedicated 1-sentence plain-Thai summary section (QA-R6-MIN-01) for prominent callout rendering
+  const plainSummarySection = allValidSections.find(
+    (sec) =>
+      sec.sectionTitle === 'เข้าใจง่ายใน 1 ประโยค' ||
+      sec.sectionTitle === 'สรุปภาษาคน'
+  );
+  const sectionsToRender = plainSummarySection
+    ? allValidSections.filter((sec) => sec !== plainSummarySection)
+    : allValidSections;
+
+  // Contextual plain-Thai glossary for research articles (benchmarks_testing)
+  const isResearchArticle = !isRumor && item.category === 'benchmarks_testing';
+  const matchedGlossaryTerms = isResearchArticle
+    ? extractResearchGlossaryTerms(item, 6)
+    : [];
+  const visibleGlossaryTerms = glossaryExpanded
+    ? matchedGlossaryTerms
+    : matchedGlossaryTerms.slice(0, 4);
 
   const triggerCopyFeedback = (mode: 'summary' | 'link') => {
     setCopiedMode(mode);
@@ -303,6 +327,9 @@ export const ReaderModal: React.FC<ReaderModalProps> = ({
       '',
       item.tldr_th,
       '',
+      ...(plainSummarySection
+        ? [`เข้าใจง่ายใน 1 ประโยค: ${plainSummarySection.sectionBody}`, '']
+        : []),
       ...keyFactsText,
       ...sectionsToRender.map((sec) =>
         sec.sectionTitle ? `• ${sec.sectionTitle}: ${sec.sectionBody}` : `• ${sec.sectionBody}`
@@ -607,11 +634,27 @@ export const ReaderModal: React.FC<ReaderModalProps> = ({
             </figure>
           )}
 
+          {/* Layer 1D: Plain-Thai 1-Sentence Takeaway Callout (for research articles when provided) */}
+          {plainSummarySection && (
+            <div
+              aria-label="เข้าใจง่ายใน 1 ประโยค"
+              className="mb-6 p-4 rounded-lg border border-editorial/25 bg-editorial-soft space-y-1"
+            >
+              <div className="inline-flex items-center gap-1.5 text-xs font-bold text-editorial">
+                <Lightbulb className="w-3.5 h-3.5 shrink-0" />
+                <span>เข้าใจง่ายใน 1 ประโยค</span>
+              </div>
+              <p className={`thai-prose break-words text-ink-primary ${proseSizeClass}`}>
+                {plainSummarySection.sectionBody}
+              </p>
+            </div>
+          )}
+
           {/* Layer 2: Key Facts Quick-Scan Strip (Never clips labels/values on large scale) */}
           {item.key_facts && item.key_facts.length > 0 && (
             <div
               aria-label="สรุปข้อเท็จจริงและตัวเลขสำคัญ"
-              className={`grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 py-4 px-4 mb-8 rounded-lg border ${
+              className={`grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 py-4 px-4 mb-6 rounded-lg border ${
                 isRumor
                   ? 'bg-rumor-soft border-rumor-border/50'
                   : 'bg-canvas/80 border-rule'
@@ -638,6 +681,62 @@ export const ReaderModal: React.FC<ReaderModalProps> = ({
                 </div>
               ))}
             </div>
+          )}
+
+          {/* Layer 2B: Contextual Plain-Thai Glossary for Research Papers (works for all old & new ArXiv items) */}
+          {matchedGlossaryTerms.length > 0 && (
+            <aside
+              aria-label="คำอธิบายศัพท์เทคนิคในงานวิจัยนี้"
+              className="mb-8 rounded-lg border border-rule bg-canvas/70 px-4 py-3.5 space-y-2.5"
+            >
+              <div className="flex items-center justify-between gap-2">
+                <div className="inline-flex items-center gap-1.5 text-xs font-bold text-ink-primary">
+                  <BookOpen className="w-3.5 h-3.5 text-editorial shrink-0" />
+                  <span>ศัพท์เทคนิคในบทความนี้ (อธิบายแบบเข้าใจง่าย)</span>
+                </div>
+                {matchedGlossaryTerms.length > 4 && (
+                  <button
+                    type="button"
+                    onClick={() => setGlossaryExpanded((prev) => !prev)}
+                    className="inline-flex items-center gap-1 text-[11px] font-semibold text-editorial hover:underline shrink-0"
+                  >
+                    <span>
+                      {glossaryExpanded
+                        ? 'ย่อรายการ'
+                        : `ดูเพิ่มอีก ${matchedGlossaryTerms.length - 4} คำ`}
+                    </span>
+                    <ChevronDown
+                      className={`w-3 h-3 transition-transform ${
+                        glossaryExpanded ? 'rotate-180' : ''
+                      }`}
+                    />
+                  </button>
+                )}
+              </div>
+              <dl className="divide-y divide-rule/60">
+                {visibleGlossaryTerms.map((entry) => (
+                  <div
+                    key={entry.id}
+                    className="py-2 first:pt-0 last:pb-0 flex flex-col sm:flex-row sm:items-baseline gap-0.5 sm:gap-2"
+                  >
+                    <dt className="text-xs font-bold text-editorial shrink-0">
+                      {entry.term}:
+                    </dt>
+                    <dd
+                      className={`thai-prose text-ink-secondary leading-relaxed ${
+                        fontScale === 'xlarge'
+                          ? 'text-[15px]'
+                          : fontScale === 'large'
+                          ? 'text-[13.5px]'
+                          : 'text-xs'
+                      }`}
+                    >
+                      {entry.explanationTh}
+                    </dd>
+                  </div>
+                ))}
+              </dl>
+            </aside>
           )}
 
           {/* Layer 3: Editorial Deep-Dive Sections */}

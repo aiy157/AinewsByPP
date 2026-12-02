@@ -39,6 +39,18 @@ const transpiled = ts
 const dataUrl = `data:text/javascript;base64,${Buffer.from(transpiled, 'utf8').toString('base64')}`;
 const utils = await import(dataUrl);
 
+const glossarySource = readSrc('lib/researchGlossary.ts');
+const glossaryTranspiled = ts
+  .transpileModule(glossarySource, {
+    compilerOptions: {
+      module: ts.ModuleKind.ESNext,
+      target: ts.ScriptTarget.ES2022,
+    },
+  })
+  .outputText.replace(/import\s*\{[^}]*NewsItem[^}]*\}\s*from\s*['"]\.\.\/types\/news['"];?/, '');
+const glossaryUrl = `data:text/javascript;base64,${Buffer.from(glossaryTranspiled, 'utf8').toString('base64')}`;
+const glossary = await import(glossaryUrl);
+
 // 1. Common Era dates & ISO week labels
 assert.equal(utils.formatThaiDateCE('2026-11-27T04:00:00Z'), '27 พ.ย. 2026');
 assert.equal(utils.formatThaiDateCE('2026-11-26'), '26 พ.ย. 2026');
@@ -212,5 +224,34 @@ assert.ok(modalSrc.includes('getItemPublishedWeekId(item)'), 'ReaderModal must d
 assert.ok(modalSrc.includes('flex-wrap items-center justify-between'), 'ReaderModal toolbar must wrap safely');
 // QA-R3-MIN-02 (2a): Rumor Radar modal distinguishes original article vs community discussion thread
 assert.ok(modalSrc.includes('บทความต้นทาง') && modalSrc.includes('กระทู้คอมมูนิตี้'), 'ReaderModal must distinguish original article from community thread for rumors');
+// QA-R6-MIN-01: Research modal renders plain-Thai 1-sentence callout & contextual jargon glossary
+assert.ok(modalSrc.includes('เข้าใจง่ายใน 1 ประโยค'), 'ReaderModal must render dedicated plain-Thai takeaway callout');
+assert.ok(modalSrc.includes('ศัพท์เทคนิคในบทความนี้'), 'ReaderModal must render contextual plain-Thai glossary for research articles');
 
-console.log('ALL FRONTEND QA REGRESSION TESTS PASSED (6/6 suites, Qa_test01 15/15 + Qa_test03 + Qa_test04 invariants)!');
+const tesseraTerms = glossary
+  .extractResearchGlossaryTerms({
+    title_th: 'TesseraKV ลดภาระหน่วยความจำด้วย KV Paging และ co-retrieval',
+    tldr_th: 'งานวิจัยวิเคราะห์ Attention Logit และ Query ในแต่ละหัว เพื่อลด VRAM',
+    key_facts: [],
+    summary_bullets: [],
+  })
+  .map((e) => e.id);
+assert.ok(tesseraTerms.includes('kv-paging'), 'Glossary must match KV Paging');
+assert.ok(tesseraTerms.includes('co-retrieval'), 'Glossary must match co-retrieval');
+assert.ok(tesseraTerms.includes('attention-logit'), 'Glossary must match Attention Logit');
+assert.ok(tesseraTerms.includes('query-per-head'), 'Glossary must match Query ในแต่ละหัว');
+
+const js2Terms = glossary
+  .extractResearchGlossaryTerms({
+    title_th: 'JS² เร่งความเร็ว Speculative Decoding บน CUDA Graph',
+    tldr_th: 'ทดสอบความแม่นยำด้วย pAUROC@20 และป้องกัน Indirect Prompt Injection ระหว่าง Forward Pass',
+    key_facts: [],
+    summary_bullets: [],
+  })
+  .map((e) => e.id);
+assert.ok(js2Terms.includes('speculative-decoding'), 'Glossary must match Speculative Decoding');
+assert.ok(js2Terms.includes('cuda-graph'), 'Glossary must match CUDA Graph');
+assert.ok(js2Terms.includes('pauroc'), 'Glossary must match pAUROC@20');
+assert.ok(js2Terms.includes('indirect-prompt-injection'), 'Glossary must match Indirect Prompt Injection');
+
+console.log('ALL FRONTEND QA REGRESSION TESTS PASSED (7/7 suites, Qa_test01–Qa_test06 invariants)!');

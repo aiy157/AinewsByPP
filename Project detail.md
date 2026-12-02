@@ -41,7 +41,7 @@ Frontend React SPA (Vercel Auto-Deploy จาก branch main, Root Directory = f
 | `pipeline/config.py` | โหลด `.env` / GitHub Vars, คำนวณกรอบเวลาย้อนหลัง 28 ชม. ตาม `Asia/Bangkok` |
 | `pipeline/sources.py` | รายชื่อ 15 RSS Feeds, `is_official`, `priority_weight`, `allowed_link_domains` |
 | `pipeline/schemas.py` | Pydantic Contracts (`RawScrapedItem`, `Stage1BatchOutput`, `Stage2EditorialOutput`) + `derive_ict_week_and_cycle()` สำหรับคำนวณ `week_id`/`batch_type` รายชิ้นตามเวลาไทย |
-| `pipeline/prompts.py` | System Prompts v2.3.0 (Cacheable + XML Sandbox) + กฎหัวข้อตามหมวด (3–5 หัวข้อ ห้าม N/A filler) + กฎคำเชื่อมประโยคที่ 2 ใน `tldr_th` และแปลศัพท์วิจัยในพาดหัว + Audit Gate 1 & 2 |
+| `pipeline/prompts.py` | System Prompts v2.4.2 (Cacheable + XML Sandbox) + กฎหัวข้อตามหมวด (3–5 หัวข้อ; `benchmarks_testing` เพิ่มหัวข้อบังคับ `เข้าใจง่ายใน 1 ประโยค:` + วงเล็บอธิบายศัพท์วิจัยครั้งแรกที่ปรากฏ) + กฎคำเชื่อมประโยคที่ 2 ใน `tldr_th` + Audit Gate 1 & 2 |
 | `pipeline/ingestion/http_safety.py` | SSRF Guard (บล็อก Private/Loopback/Metadata IP, ตรวจ Redirect ทุก Hop, จำกัดขนาด 5 MB, ตรวจ `allowed_link_domains`) |
 | `pipeline/ingestion/rss_fetcher.py` | ดึง RSS 15 แหล่ง + คัดพาดหัวสื่อไม่เป็นทางการที่ขึ้นต้น `[ลือ]`/`[Rumor]`/`Leak:` เข้า `status='rumor'` |
 | `pipeline/ingestion/community_rumor_fetcher.py` | ดึง HN Algolia + Lobste.rs พร้อมแนบ `extra_source_urls` แยกลิงก์บทความต้นทางคู่กับกระทู้พูดคุย |
@@ -58,6 +58,7 @@ Frontend React SPA (Vercel Auto-Deploy จาก branch main, Root Directory = f
 | :--- | :--- |
 | `frontend/src/App.tsx` | State หลัก, Atomic 1-Frame Theme Switch (`useLayoutEffect` + `html.theme-switching`), Progressive 2-Phase Load, URL/History Routing, Single-Source-of-Truth Counts, Quiet-Day Continuation Panel, Footer Transparency |
 | `frontend/src/lib/editorialUtils.ts` | **แกนตรรกะกลาง:** วันที่ ค.ศ. ไทย (`Asia/Bangkok`), ISO Week/Cycle จาก `published_at`, ตัวจำแนกป้ายความน่าเชื่อถือ 5 ระดับ, ค้นหาหลายคำ AND, ล้างข้อความเทมเพลตเก่า, ตัดคำไทยจบสวย (กันประธานประโยคถัดไปติดค้าง), `parseUrlState` / `buildUrlFromState` |
+| `frontend/src/lib/researchGlossary.ts` | พจนานุกรมศัพท์วิจัย AI/ML ภาษาคน (จับคู่อัตโนมัติเฉพาะศัพท์ที่ปรากฏในข่าวหมวด `benchmarks_testing` เช่น `KV Paging`, `Co-Retrieval`, `Attention Logit`, `Speculative Decoding`, `CUDA Graph`) |
 | `frontend/src/lib/supabase.ts` | Client อ่าน Supabase (ตรวจ JWT `role === 'anon'` กันเผลอใส่ Service Key) + โหลด 2 จังหวะ (`fetchInitialNewsItems` 24 ข่าวล่าสุด → `fetchRemainingArchiveItems` เบื้องหลัง) |
 | `frontend/src/lib/urlSafety.ts` | ตรวจสอบลิงก์ภายนอก/รูปภาพให้รับเฉพาะ `http(s)` ที่ปลอดภัย (กัน `javascript:` / XSS) |
 | `frontend/src/components/Header.tsx` | แถบสถานะฉบับ (`● อัปเดตสด` vs `ฉบับย้อนหลัง`) + Sticky Masthead กะทัดรัด (โลโก้ `shrink-0` ไม่ถูกตัดบนจอ `360px`, ซ่อนคำ `"บันทึก"` ใต้ `375px` คงไอคอน+ตัวเลข 44px, ฟอนต์ `ก/ก+/ก++`, Dark/Light Mode) |
@@ -65,11 +66,11 @@ Frontend React SPA (Vercel Auto-Deploy จาก branch main, Root Directory = f
 | `frontend/src/components/FilterBar.tsx` | สวิตช์รายวัน/รายสัปดาห์, `EditorialSelect` (แสดง `กำลังโหลด...` ระหว่าง Hydrate + `compactLabel` รูปแบบ `W49 · 30 พ.ย.–6 ธ.ค.` บนจอ `<640px`), ปุ่ม `ตัวกรอง` แบบพับได้บนมือถือ, ช่องค้นหา + สวิตช์ `[ทั้งคลัง \| ฉบับนี้]`, แท็กบริษัท (แสดงครบทุกค่ายพร้อม disabled contrast สูง) |
 | `frontend/src/components/EditorialSelect.tsx` | Custom Accessible Dropdown บรรทัดเดียว (รองรับ `compactLabel` เฉพาะจอมือถือ `<640px` แทน native `<select>` แก้ปัญหาลูกศรซ้อนและข้อความล้นกรอบ) |
 | `frontend/src/components/NewsCard.tsx` | การ์ดแบบ stretched `<a href="?news=...">` (รองรับ Middle-click/Ctrl+Click เปิดแท็บใหม่), แท็กบริษัทแบบ pill เล็ก (ไม่มีจุดคั่น `·` ลอยท้ายบรรทัดบน `360px`), ป้ายความน่าเชื่อถือ 5 ระดับ, Hero Card แสดง `tldr_th` ครบจบประโยค (`line-clamp-none`), ใช้ `transition-[border-color,box-shadow]`, ภาพ Lead `loading="eager"` + `fetchPriority="high"` |
-| `frontend/src/components/ReaderModal.tsx` | หน้าต่างอ่านละเอียด 4 ชั้น, แถบหมายเหตุพรีปรินต์/สื่อรอยืนยัน/ข่าวลือ, แยกป้าย `บทความต้นทาง` vs `กระทู้คอมมูนิตี้` ใน Rumor Radar, ปุ่มแชร์ลิงก์/คัดลอก/บันทึก, คีย์บอร์ด `← / → / Esc`, Focus Trap |
+| `frontend/src/components/ReaderModal.tsx` | หน้าต่างอ่านละเอียด 4 ชั้น, แถบหมายเหตุพรีปรินต์/สื่อรอยืนยัน/ข่าวลือ, กล่อง `เข้าใจง่ายใน 1 ประโยค` + พจนานุกรม `ศัพท์เทคนิคในบทความนี้` สำหรับหมวดวิจัย, แยกป้าย `บทความต้นทาง` vs `กระทู้คอมมูนิตี้` ใน Rumor Radar, ปุ่มแชร์ลิงก์/คัดลอก/บันทึก, คีย์บอร์ด `← / → / Esc`, Focus Trap |
 | `frontend/src/components/FooterInfoModal.tsx` | หน้าต่างความโปร่งใสท้ายเว็บ (เกี่ยวกับ AINEWS / แหล่งข่าว & เกณฑ์ตรวจสอบ / แจ้งแก้ไข) |
 | `frontend/src/components/BroadsheetSkeleton.tsx` | Skeleton ระหว่างโหลดครั้งแรกและรอ Hydrate คลังย้อนหลัง (ป้องกันแฟลชเลข `0`) |
 | `frontend/src/components/ErrorBoundary.tsx` | React Error Boundary กันหน้าขาวเมื่อเกิด Runtime Error |
-| `frontend/scripts/qa-regression.mjs` | ชุด Automated QA Regression Test (รันผ่าน `npm test`, ตรวจครบ 6 Suites / 15 Invariants) |
+| `frontend/scripts/qa-regression.mjs` | ชุด Automated QA Regression Test (รันผ่าน `npm test`, ตรวจครบ 7 Suites ครอบคลุม `Qa_test01`–`Qa_test06`) |
 | `frontend/vercel.json` & `frontend/public/_headers` | Security Headers (CSP, HSTS, `X-Frame-Options: DENY`, `Referrer-Policy`) |
 
 ### 2.3 Database & CI (`supabase/`, `.github/`)
@@ -163,6 +164,7 @@ npm run preview   # พรีวิว production build ที่ http://localho
 ---
 
 ## 6. ประวัติการอัปเดตสำคัญ (Changelog Highlights)
+- **v2.4.2 (2 ธ.ค. 2026 — QA Round 6 Final Polish):** ปิดรายการสุดท้าย `QA-R6-MIN-01` (หลังรอบ 6 ได้ `9.7/10` และยืนยัน Rumor Graduation ทำงานจริงบน Anthropic): เพิ่ม `researchGlossary.ts` + กล่อง `เข้าใจง่ายใน 1 ประโยค` และ `ศัพท์เทคนิคในบทความนี้` ใน `ReaderModal.tsx` (ทำงานได้ทันทีทั้งงานวิจัยเก่าใน DB อย่าง `TesseraKV`/`JS²` และข่าวใหม่), อัปเกรด `prompts.py` เป็น `v2.4.2` เพิ่มหัวข้อบังคับ `เข้าใจง่ายใน 1 ประโยค:` + วงเล็บอธิบายศัพท์วิจัยครั้งแรกที่ปรากฏในหมวด `benchmarks_testing` พร้อม Gate 2 check
 - **v2.3.2 (1 ธ.ค. 2026 — QA Round 4 Polish + HN Backfill):** ปิดครบทั้ง 4 ข้อ Minor จาก `Qa_test04.md` (รัน Backfill ลิงก์บทความต้นทาง HN บน Production DB ผ่าน endpoint `tags=story,story_<id>`, เปลี่ยนแท็กบริษัทบน `NewsCard` เป็น pill เล็กไร้จุด `·` ลอยบน `360px`, ย่อปุ่มสัปดาห์จอมือถือ `<640px` เป็น `W49 · 30 พ.ย.–6 ธ.ค.`, เสริมกฎคำเชื่อมประโยคที่ 2 ใน `tldr_th` และพาดหัวภาษาไทยเข้าใจง่ายใน `prompts.py`)
 - **v2.3.1 (1 ธ.ค. 2026 — QA Round 3 + Official Rumor Graduation):** ปิดบั๊ก `Qa_test03_final.md` ครบทุกข้อ (สลับธีมแบบ Atomic 1-Frame ผ่าน `useLayoutEffect` + `html.theme-switching` แก้สีค้าง >1.2 วิ, แก้โลโก้ `AINEWS` โดนตัดบนจอ `360px`, ซ่อนยอดบางส่วนบน `W48` ด้วย `กำลังโหลด...` ระหว่าง Hydrate, แสดง `tldr_th` เต็มจบประโยคบน Hero Card, แยกป้าย `บทความต้นทาง` vs `กระทู้คอมมูนิตี้` ใน `ReaderModal`), แก้บั๊ก `stage1_haiku.py` ที่ตัด `extra_source_urls`, ขยาย Rumor Graduation เป็น 30 วัน + Asymmetric URL Pre-Dedup + Deterministic URL-overlap Graduation, และเพิ่มสคริปต์ `pipeline/db/backfill_rumor_sources.py`
 - **v2.3 (ธ.ค. 2026 — Handover Ready):** ปิดบั๊ก QA ครบทุกชุด (`Qa_test01.md` 15/15 + รอบก่อนหน้า 3 รอบ, `0` Console Error, `0` HTTP 4xx/5xx): คำนวณสัปดาห์/ช่วงวันตาม `published_at` เวลาไทยทั้งหน้าเว็บและ Pipeline, จัดลำดับ URL > localStorage, Custom `EditorialSelect`, แท็บเลื่อนได้ด้วย `ResizeObserver`, Mobile Filter Drawer กะทัดรัด, การ์ด `<a href>` รองรับ Middle-click, ลิงก์ความโปร่งใสใน Footer + `FooterInfoModal`, ป้ายพรีปรินต์ ArXiv ครบ 100%, และชุด `npm test` Regression Suite
