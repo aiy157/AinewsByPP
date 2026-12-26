@@ -59,8 +59,10 @@ jobs:
         env:
           INPUT_BATCH_TYPE: ${{ inputs.batch_type || 'auto' }}
           INPUT_LOOKBACK_HOURS: ${{ inputs.lookback_hours }}
-          STAGE1_MODEL: ${{ vars.STAGE1_MODEL || 'claude-haiku-5-5' }}
-          STAGE2_MODEL: ${{ vars.STAGE2_MODEL || 'claude-sonnet-5-5' }}
+          AI_PROVIDER: ${{ vars.AI_PROVIDER || 'openai_compat' }}
+          OPENAI_COMPAT_BASE_URL: ${{ vars.OPENAI_COMPAT_BASE_URL || 'https://api.prod.adaptionlabs.ai/api/v1' }}
+          STAGE1_MODEL: ${{ vars.STAGE1_MODEL || '' }}
+          STAGE2_MODEL: ${{ vars.STAGE2_MODEL || '' }}
           DEFAULT_LOOKBACK_HOURS: '28'
           DEDUP_LOOKBACK_DAYS: '7'
           TIMEZONE: 'Asia/Bangkok'
@@ -89,13 +91,22 @@ jobs:
         env:
           INPUT_BATCH_TYPE: ${{ inputs.batch_type || 'auto' }}
           INPUT_LOOKBACK_HOURS: ${{ inputs.lookback_hours }}
+          AI_PROVIDER: ${{ vars.AI_PROVIDER || 'auto' }}
+          OPENAI_COMPAT_BASE_URL: ${{ vars.OPENAI_COMPAT_BASE_URL || 'https://api.prod.adaptionlabs.ai/api/v1' }}
+          ADAPTION_API_KEY: ${{ secrets.ADAPTION_API_KEY }}
+          OPENAI_COMPAT_API_KEY: ${{ secrets.OPENAI_COMPAT_API_KEY }}
           ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
           SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
           SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
           REDDIT_CLIENT_ID: ${{ secrets.REDDIT_CLIENT_ID }}
           REDDIT_CLIENT_SECRET: ${{ secrets.REDDIT_CLIENT_SECRET }}
-          STAGE1_MODEL: ${{ vars.STAGE1_MODEL || 'claude-haiku-5-5' }}
-          STAGE2_MODEL: ${{ vars.STAGE2_MODEL || 'claude-sonnet-5-5' }}
+          STAGE1_MODEL: ${{ vars.STAGE1_MODEL || '' }}
+          STAGE2_MODEL: ${{ vars.STAGE2_MODEL || '' }}
+          OPENAI_COMPAT_MAX_TOKENS: ${{ vars.OPENAI_COMPAT_MAX_TOKENS || '32768' }}
+          OPENAI_COMPAT_REQUEST_TIMEOUT_SECONDS: ${{ vars.OPENAI_COMPAT_REQUEST_TIMEOUT_SECONDS || '600' }}
+          OPENAI_COMPAT_STREAM: ${{ vars.OPENAI_COMPAT_STREAM || 'true' }}
+          OPENAI_COMPAT_JSON_MODE: ${{ vars.OPENAI_COMPAT_JSON_MODE || 'false' }}
+          OPENAI_COMPAT_MAX_CONCURRENCY: ${{ vars.OPENAI_COMPAT_MAX_CONCURRENCY || '1' }}
           STAGE2_THINKING_BUDGET: ${{ vars.STAGE2_THINKING_BUDGET || '4000' }}
           DEFAULT_LOOKBACK_HOURS: '28'
           DEDUP_LOOKBACK_DAYS: '7'

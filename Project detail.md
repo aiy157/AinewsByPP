@@ -8,7 +8,7 @@
 ## 1. ภาพรวมระบบและสถาปัตยกรรม (System Overview)
 
 **AINEWS** คือเว็บวารสารสรุปและวิเคราะห์ข่าววงการ AI ภาษาไทยแบบอัตโนมัติรายวัน แบ่งออกเป็น 3 ส่วนหลัก:
-1. **Data & AI Pipeline (`pipeline/` — Python 3.11+):** ดึงข่าวจาก 15 RSS Feeds + Hacker News + Lobste.rs (+ Reddit OAuth2 เสริม) ผ่านระบบป้องกัน SSRF → ตัด URL ซ้ำกับ DB ฟรี → ประมวลผล AI 2 ด่านด้วย Anthropic Message Batches API (`claude-haiku-5-5` → `claude-sonnet-5-5`) → เขียนลง Supabase
+1. **Data & AI Pipeline (`pipeline/` — Python 3.11+):** ดึงข่าวจาก 15 RSS Feeds + Hacker News + Lobste.rs (+ Reddit OAuth2 เสริม) ผ่านระบบป้องกัน SSRF → ตัด URL ซ้ำกับ DB ฟรี → ประมวลผล AI 2 ด่านรองรับทั้ง **OpenAI-compatible API** (`AI_PROVIDER=openai_compat`, ค่าเริ่มต้น Adaption Labs: `qwen4-35b-a3b` → `qwen-SEA-LION-v5-397b-a17b-plus`) และ **Anthropic Message Batches API** (`AI_PROVIDER=anthropic`: `claude-haiku-5-5` → `claude-sonnet-5-5`) → เขียนลง Supabase
 2. **Database (`supabase/` — PostgreSQL 15+):** ตาราง `public.news_items` (Public Read-Only ผ่าน RLS) และ `public.pipeline_runs` (Backend Service-Role Only)
 3. **Web Dashboard (`frontend/` — React 18 + TypeScript + Vite + Tailwind CSS):** ดีไซน์ International Broadsheet รองรับโหมดรายวัน/รายสัปดาห์, URL Routing เต็มรูปแบบ, ค้นหาหลายคำทั้งคลัง, ป้ายระดับความน่าเชื่อถือ 5 ระดับ, Light/Dark Mode, ฟอนต์ 3 ระดับ และ Mobile Drawer
 
@@ -21,8 +21,8 @@ GitHub Actions (.github/workflows/daily_news_pipeline.yml)
   ├── Pipe 2: community_rumor_fetcher.py (HN Algolia + Lobste.rs + optional Reddit, cap 25)
   ├── Image Extraction: image_extractor.py (RSS media -> <head> og:image -> NULL)
   ├── Zero-Cost Pre-Dedup: deduplicator.py (URL canonicalization + Asymmetric DB dedup: verified ไม่ถูกบล็อกโดย rumor; ตัด rumor ที่ลิงก์ข่าว verified แล้วทิ้งฟรี)
-  ├── Stage 1: stage1_haiku.py (claude-haiku-5-5, thinking=disabled, chunk <=30 / 100k tokens, คง companion extra_source_urls)
-  ├── Stage 2: stage2_opus.py  (claude-sonnet-5-5, adaptive thinking=medium, 7d verified + 30d active rumor graduation ทั้ง semantic + exact URL match)
+  ├── Stage 1: stage1_haiku.py (ค่าเริ่มต้น Adaption Labs: qwen4-35b-a3b | Anthropic fallback: claude-haiku-5-5; chunk <=25 / 100k tokens, คง companion extra_source_urls)
+  ├── Stage 2: stage2_opus.py  (ค่าเริ่มต้น Adaption Labs: qwen-SEA-LION-v5-397b-a17b-plus | Anthropic fallback: claude-sonnet-5-5; 7d verified + 30d active rumor graduation ทั้ง semantic + exact URL match)
   └── Upsert: supabase_client.py (per-item Asia/Bangkok week_id/batch_type + URL dedup + rumor graduation)
   ▼
 Supabase PostgreSQL (public.news_items + public.pipeline_runs)
@@ -37,8 +37,8 @@ Frontend React SPA (Vercel Auto-Deploy จาก branch main, Root Directory = f
 ### 2.1 Backend Pipeline (`pipeline/`)
 | ไฟล์ | หน้าที่หลัก |
 | :--- | :--- |
-| `pipeline/main.py` | Orchestrator หลัก รองรับ `--dry-run`, `--batch-type`, `--lookback-hours`, `--skip-og-images` |
-| `pipeline/config.py` | โหลด `.env` / GitHub Vars, คำนวณกรอบเวลาย้อนหลัง 28 ชม. ตาม `Asia/Bangkok` |
+| `pipeline/main.py` | Orchestrator หลัก รองรับ `--dry-run`, `--provider`, `--batch-type`, `--lookback-hours`, `--skip-og-images` |
+| `pipeline/config.py` | โหลด `.env` / GitHub Vars, สลับ `AI_PROVIDER` (`openai_compat` \| `anthropic`), คำนวณกรอบเวลาย้อนหลัง 28 ชม. ตาม `Asia/Bangkok` |
 | `pipeline/sources.py` | รายชื่อ 15 RSS Feeds, `is_official`, `priority_weight`, `allowed_link_domains` |
 | `pipeline/schemas.py` | Pydantic Contracts (`RawScrapedItem`, `Stage1BatchOutput`, `Stage2EditorialOutput`) + `derive_ict_week_and_cycle()` สำหรับคำนวณ `week_id`/`batch_type` รายชิ้นตามเวลาไทย |
 | `pipeline/prompts.py` | System Prompts v2.4.2 (Cacheable + XML Sandbox) + กฎหัวข้อตามหมวด (3–5 หัวข้อ; `benchmarks_testing` เพิ่มหัวข้อบังคับ `เข้าใจง่ายใน 1 ประโยค:` + วงเล็บอธิบายศัพท์วิจัยครั้งแรกที่ปรากฏ) + กฎคำเชื่อมประโยคที่ 2 ใน `tldr_th` + Audit Gate 1 & 2 |
@@ -47,10 +47,13 @@ Frontend React SPA (Vercel Auto-Deploy จาก branch main, Root Directory = f
 | `pipeline/ingestion/community_rumor_fetcher.py` | ดึง HN Algolia + Lobste.rs พร้อมแนบ `extra_source_urls` แยกลิงก์บทความต้นทางคู่กับกระทู้พูดคุย |
 | `pipeline/ingestion/image_extractor.py` | ดึงภาพปกจริง 3 ด่าน (RSS → `<head>` `og:image` ผ่าน `http_safety` → `None`) |
 | `pipeline/ingestion/deduplicator.py` | ทำ URL Canonicalization, แยก Stream `verified`/`rumor` เด็ดขาด และ Asymmetric Pre-Dedup (ไม่ให้ rumor บล็อก verified และตัด late rumor ที่ลิงก์ข่าว verified แล้วออกก่อนส่ง AI) |
-| `pipeline/ai_processor/batch_client.py` | เรียก Anthropic Message Batches API + Option 3B Fallback (ยกเลิก Batch หลังรอเกิน 20 นาที เก็บส่วนที่เสร็จแล้วและยิง Standard เฉพาะส่วนที่เหลือ) |
-| `pipeline/ai_processor/stage1_haiku.py` | แบ่ง Chunk แยก `verified`/`rumor`, ยิง Stage 1, ตรวจ Gate 1 (URL/Image Whitelist รวม `extra_source_urls` พร้อมแนบลิงก์บทความต้นทางแบบ deterministic) |
-| `pipeline/ai_processor/stage2_opus.py` | ยิง Stage 2 (ค่าเริ่มต้น `claude-sonnet-5-5`), ตรวจ Gate 2, คงลิงก์บทความต้นทางของข่าวลือ, และลบข่าวลือเก่าที่ยืนยันแล้วทั้งแบบ semantic + deterministic URL overlap |
+| `pipeline/ai_processor/batch_client.py` | นิยาม `LLMRunner` Protocol, Factory `create_llm_runner()` และ `AnthropicBatchRunner` + Option 3B Fallback (ยกเลิก Batch หลังรอเกิน 20 นาที เก็บส่วนที่เสร็จแล้วและยิง Standard เฉพาะส่วนที่เหลือ) |
+| `pipeline/ai_processor/openai_compat_client.py` | `OpenAICompatRunner` สำหรับ Adaption Labs (`https://api.prod.adaptionlabs.ai/api/v1`) และ OpenAI-compatible gateway: เช็ก/จับคู่ Model ID จาก `GET /models`, SSE Streaming กัน 524 Timeout, ตัด `<think>...</think>`, auto-clamp `max_tokens` และ retry 429/5xx |
+| `pipeline/ai_processor/list_models.py` | CLI ฟรี (`python -m pipeline.ai_processor.list_models`) สำหรับดึงรายชื่อ Model ID จริงจาก provider และตรวจว่า `STAGE1_MODEL`/`STAGE2_MODEL` จับคู่ผ่านหรือไม่ |
+| `pipeline/ai_processor/stage1_haiku.py` | แบ่ง Chunk แยก `verified`/`rumor`, ยิง Stage 1 ผ่าน `LLMRunner`, ตรวจ Gate 1 (URL/Image Whitelist รวม `extra_source_urls` พร้อมแนบลิงก์บทความต้นทางแบบ deterministic) |
+| `pipeline/ai_processor/stage2_opus.py` | ยิง Stage 2 ผ่าน `LLMRunner` (ค่าเริ่มต้น `qwen-SEA-LION-v5-397b-a17b-plus` หรือ `claude-sonnet-5-5`), ตรวจ Gate 2, คงลิงก์บทความต้นทางของข่าวลือ, และลบข่าวลือเก่าที่ยืนยันแล้วทั้งแบบ semantic + deterministic URL overlap |
 | `pipeline/db/supabase_client.py` | อ่านบริบท `verified` 7 วัน + `rumor` 30 วันแบบแยกชุด URL (`PublishedDedupContext`), กัน URL ซ้ำใน Batch, Upsert, ลบข่าวลือเก่า (`delete_superseded_rumors` ล็อก UUID + `status='rumor'`), บันทึก `pipeline_runs` |
+| `pipeline/db/check_connection.py` | สคริปต์ตรวจสอบการเชื่อมต่อ Supabase + ยืนยัน API key และ Model ID resolution ของ `AI_PROVIDER` ที่ใช้งานอยู่ (ฟรี 0 โทเค็น) |
 | `pipeline/db/backfill_rumor_sources.py` | สคริปต์บำรุงรักษา (ค่าเริ่มต้น `--dry-run`, ใช้ `--apply` / `--prune-confirmed-rumors` เพื่อเขียนจริง): ดึงลิงก์บทความต้นทางจาก HN Algolia API ให้ข่าว `Rumor Radar` เก่า + ตรวจข่าวลือที่ตรงกับข่าวจริงใน DB |
 
 ### 2.2 Frontend Dashboard (`frontend/`)
@@ -109,14 +112,17 @@ Frontend React SPA (Vercel Auto-Deploy จาก branch main, Root Directory = f
 
 ### 4.1 Environment Variables & Secrets (ดูแม่แบบใน `.env.example`)
 - **GitHub Repository Secrets (`Settings → Secrets and variables → Actions`):**
-  - `ANTHROPIC_API_KEY` — คีย์ Anthropic API
+  - `ADAPTION_API_KEY` *(หรือ `OPENAI_COMPAT_API_KEY`)* — คีย์ Adaption Labs / OpenAI-compatible API (ค่าเริ่มต้น)
+  - *(Optional fallback)* `ANTHROPIC_API_KEY` — คีย์ Anthropic API (ใช้เมื่อตั้ง `AI_PROVIDER=anthropic`)
   - `SUPABASE_URL` — URL โปรเจกต์ Supabase
   - `SUPABASE_SERVICE_ROLE_KEY` — Service Role / Secret Key (ใช้เขียน DB ใน GitHub Actions เท่านั้น)
   - *(Optional)* `REDDIT_CLIENT_ID`, `REDDIT_CLIENT_SECRET`
 - **GitHub Repository Variables (Optional Overrides):**
-  - `STAGE1_MODEL` (ค่าเริ่มต้น `claude-haiku-5-5`)
-  - `STAGE2_MODEL` (ค่าเริ่มต้น `claude-sonnet-5-5`)
-  - `STAGE2_THINKING_BUDGET` (ค่าเริ่มต้น `4000`)
+  - `AI_PROVIDER` (`openai_compat` ค่าเริ่มต้น หรือ `anthropic`)
+  - `OPENAI_COMPAT_BASE_URL` (ค่าเริ่มต้น `https://api.prod.adaptionlabs.ai/api/v1`)
+  - `STAGE1_MODEL` (ค่าเริ่มต้นอัตโนมัติตาม provider: `qwen4-35b-a3b` หรือ `claude-haiku-5-5`)
+  - `STAGE2_MODEL` (ค่าเริ่มต้นอัตโนมัติตาม provider: `qwen-SEA-LION-v5-397b-a17b-plus` หรือ `claude-sonnet-5-5`)
+  - `STAGE2_THINKING_BUDGET` (ค่าเริ่มต้น `4000`, ใช้เฉพาะฝั่ง Anthropic)
 - **Vercel Project Environment Variables (`Root Directory = frontend`):**
   - `VITE_SUPABASE_URL`
   - `VITE_SUPABASE_ANON_KEY` (Public Anon/Publishable Key เท่านั้น)
@@ -149,21 +155,25 @@ npm run preview   # พรีวิว production build ที่ http://localho
 ### Backend Pipeline (`c:\dev\Ainews`)
 ```bash
 # ตรวจ Syntax ทุกไฟล์สำคัญ
-.venv\Scripts\python -m py_compile pipeline/main.py pipeline/schemas.py pipeline/prompts.py pipeline/config.py pipeline/db/supabase_client.py pipeline/ingestion/rss_fetcher.py pipeline/ingestion/community_rumor_fetcher.py pipeline/ingestion/deduplicator.py pipeline/ingestion/http_safety.py
+.venv\Scripts\python -m py_compile pipeline/main.py pipeline/schemas.py pipeline/prompts.py pipeline/config.py pipeline/ai_processor/batch_client.py pipeline/ai_processor/openai_compat_client.py pipeline/ai_processor/list_models.py pipeline/ai_processor/stage1_haiku.py pipeline/ai_processor/stage2_opus.py pipeline/db/supabase_client.py pipeline/db/check_connection.py pipeline/ingestion/rss_fetcher.py pipeline/ingestion/community_rumor_fetcher.py pipeline/ingestion/deduplicator.py pipeline/ingestion/http_safety.py
 
-# ทดสอบการเชื่อมต่อ Supabase
+# ดูรายชื่อ Model ID จริงจาก Adaption Labs / active provider (ฟรี $0)
+.venv\Scripts\python -m pipeline.ai_processor.list_models
+
+# ทดสอบการเชื่อมต่อ Supabase + API key + Model ID resolution (ฟรี $0)
 .venv\Scripts\python -m pipeline.db.check_connection
 
-# ทดสอบดึงข่าวสดและภาพปก (ฟรี $0 ไม่เรียก Anthropic และไม่เขียน DB)
+# ทดสอบดึงข่าวสดและภาพปก (ฟรี $0 ไม่เรียก AI API และไม่เขียน DB)
 .venv\Scripts\python -m pipeline.main --dry-run
 
-# รัน Production เต็มระบบ (มีค่าใช้จ่าย Anthropic API)
+# รัน Production เต็มระบบ
 .venv\Scripts\python -m pipeline.main
 ```
 
 ---
 
 ## 6. ประวัติการอัปเดตสำคัญ (Changelog Highlights)
+- **v2.5.0 (26 ธ.ค. 2026 — Multi-Provider OpenAI-Compatible Support):** เพิ่ม `OpenAICompatRunner` (`pipeline/ai_processor/openai_compat_client.py`), ตัวสลับ `AI_PROVIDER` (`openai_compat` ค่าเริ่มต้น Adaption Labs: Stage 1 `qwen4-35b-a3b` + Stage 2 `qwen-SEA-LION-v5-397b-a17b-plus` โดยยังเก็บ `anthropic` ไว้เป็น fallback), ระบบ auto-resolve Model ID จาก `GET /models`, SSE Streaming + ตัด `<think>...</think>`, สคริปต์ `pipeline/ai_processor/list_models.py`, อัปเดต `check_connection.py`, `.env.example`, และ `.github/workflows/daily_news_pipeline.yml` โดยคง Guardrails Stage 1/2 และ Rumor Graduation ครบ 100%
 - **v2.4.2 (2 ธ.ค. 2026 — QA Round 6 Final Polish):** ปิดรายการสุดท้าย `QA-R6-MIN-01` (หลังรอบ 6 ได้ `9.7/10` และยืนยัน Rumor Graduation ทำงานจริงบน Anthropic): เพิ่ม `researchGlossary.ts` + กล่อง `เข้าใจง่ายใน 1 ประโยค` และ `ศัพท์เทคนิคในบทความนี้` ใน `ReaderModal.tsx` (ทำงานได้ทันทีทั้งงานวิจัยเก่าใน DB อย่าง `TesseraKV`/`JS²` และข่าวใหม่), อัปเกรด `prompts.py` เป็น `v2.4.2` เพิ่มหัวข้อบังคับ `เข้าใจง่ายใน 1 ประโยค:` + วงเล็บอธิบายศัพท์วิจัยครั้งแรกที่ปรากฏในหมวด `benchmarks_testing` พร้อม Gate 2 check
 - **v2.3.2 (1 ธ.ค. 2026 — QA Round 4 Polish + HN Backfill):** ปิดครบทั้ง 4 ข้อ Minor จาก `Qa_test04.md` (รัน Backfill ลิงก์บทความต้นทาง HN บน Production DB ผ่าน endpoint `tags=story,story_<id>`, เปลี่ยนแท็กบริษัทบน `NewsCard` เป็น pill เล็กไร้จุด `·` ลอยบน `360px`, ย่อปุ่มสัปดาห์จอมือถือ `<640px` เป็น `W49 · 30 พ.ย.–6 ธ.ค.`, เสริมกฎคำเชื่อมประโยคที่ 2 ใน `tldr_th` และพาดหัวภาษาไทยเข้าใจง่ายใน `prompts.py`)
 - **v2.3.1 (1 ธ.ค. 2026 — QA Round 3 + Official Rumor Graduation):** ปิดบั๊ก `Qa_test03_final.md` ครบทุกข้อ (สลับธีมแบบ Atomic 1-Frame ผ่าน `useLayoutEffect` + `html.theme-switching` แก้สีค้าง >1.2 วิ, แก้โลโก้ `AINEWS` โดนตัดบนจอ `360px`, ซ่อนยอดบางส่วนบน `W48` ด้วย `กำลังโหลด...` ระหว่าง Hydrate, แสดง `tldr_th` เต็มจบประโยคบน Hero Card, แยกป้าย `บทความต้นทาง` vs `กระทู้คอมมูนิตี้` ใน `ReaderModal`), แก้บั๊ก `stage1_haiku.py` ที่ตัด `extra_source_urls`, ขยาย Rumor Graduation เป็น 30 วัน + Asymmetric URL Pre-Dedup + Deterministic URL-overlap Graduation, และเพิ่มสคริปต์ `pipeline/db/backfill_rumor_sources.py`

@@ -16,8 +16,8 @@ from typing import Any, Dict, List, Set, Tuple
 from urllib.parse import urlparse
 
 from pipeline.ai_processor.batch_client import (
-    AnthropicBatchRunner,
     BatchExecutionResult,
+    LLMRunner,
 )
 from pipeline.config import PROJECT_ROOT, PipelineConfig
 from pipeline.ingestion.deduplicator import canonicalize_url
@@ -55,7 +55,7 @@ def _strip_accidental_markdown(text: str) -> str:
 
 
 def run_stage2_opus(
-    runner: AnthropicBatchRunner,
+    runner: LLMRunner,
     config: PipelineConfig,
     week_id: str,
     batch_type: BatchType,
@@ -65,9 +65,9 @@ def run_stage2_opus(
     window_end_ict: str = "",
 ) -> Tuple[List[Stage2NewsItem], List[str], BatchExecutionResult]:
     """
-    Executes Stage 2 (default claude-sonnet-5-5 with Adaptive Thinking) via
-    Anthropic Message Batches API using `pipeline.prompts.build_stage2_message_params`,
-    then audits and code-gates all curated Thai briefs and superseded rumor slugs.
+    Executes Stage 2 (Chief Thai Editor) via the active LLM runner using
+    `pipeline.prompts.build_stage2_message_params`, then audits and code-gates
+    all curated Thai briefs and superseded rumor slugs.
     """
     stage_label = f"Stage2-{config.stage2_model}"
     if not stage1_clusters:
@@ -101,7 +101,7 @@ def run_stage2_opus(
         model=config.stage2_model,
         max_tokens=48000,
         thinking_budget_tokens=config.stage2_thinking_budget,
-        enable_cache=True,
+        enable_cache=False,
     )
 
     custom_id = f"stage2-{week_id}-{batch_type}"
@@ -114,7 +114,7 @@ def run_stage2_opus(
 
     raw_output = exec_result.outputs.get(custom_id, "")
     if not raw_output:
-        raise RuntimeError(f"[{stage_label}] Received empty output from Anthropic API.")
+        raise RuntimeError(f"[{stage_label}] Received empty output from AI provider API.")
 
     # Save raw paid Stage 2 output immediately to gitignored pipeline/data/
     try:

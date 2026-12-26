@@ -12,11 +12,27 @@ from __future__ import annotations
 import logging
 import time
 from dataclasses import dataclass, field
-from typing import Any, Dict, List, Optional
+from typing import TYPE_CHECKING, Any, Dict, List, Optional, Protocol
 
 import anthropic
 
+if TYPE_CHECKING:
+    from pipeline.config import PipelineConfig
+
 logger = logging.getLogger(__name__)
+
+
+class LLMRunner(Protocol):
+    """Common provider-agnostic runner contract used by Stage 1 and Stage 2."""
+
+    def execute_batch_with_fallback(
+        self,
+        requests: List[Dict[str, Any]],
+        timeout_seconds: int,
+        poll_interval_seconds: int = 30,
+        stage_label: str = "stage",
+    ) -> "BatchExecutionResult":
+        ...
 
 
 @dataclass
@@ -204,3 +220,27 @@ class AnthropicBatchRunner:
             result.input_tokens += int(getattr(msg.usage, "input_tokens", 0) or 0)
             result.output_tokens += int(getattr(msg.usage, "output_tokens", 0) or 0)
         return result
+
+
+def create_llm_runner(config: "PipelineConfig") -> LLMRunner:
+    """
+    Factory that instantiates the active LLM runner based on `config.ai_provider`:
+      - 'openai_compat': OpenAICompatRunner (e.g., Adaption Labs /chat/completions)
+      - 'anthropic':     AnthropicBatchRunner (Message Batches API + Option 3B fallback)
+    """
+    if config.ai_provider == "openai_compat":
+        from pipeline.ai_processor.openai_compat_client import OpenAICompatRunner
+
+        return OpenAICompatRunner(
+            api_key=config.openai_compat_api_key,
+            base_url=config.openai_compat_base_url,
+            max_tokens_cap=config.openai_compat_max_tokens,
+            request_timeout_seconds=config.openai_compat_request_timeout_seconds,
+            stream=config.openai_compat_stream,
+            json_mode=config.openai_compat_json_mode,
+            temperature=config.openai_compat_temperature,
+            max_concurrency=config.openai_compat_max_concurrency,
+        )
+    if config.ai_provider == "anthropic":
+        return AnthropicBatchRunner(config.anthropic_api_key)
+    raise ValueError(f"Unsupported ai_provider='{config.ai_provider}'.")

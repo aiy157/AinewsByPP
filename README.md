@@ -26,17 +26,18 @@ Daily Schedule (04:15 AM ICT via cron-job.org -> GitHub Actions workflow_dispatc
   │
   ▼  Zero-Cost URL Canonicalization + Asymmetric DB Pre-Dedup (verified never blocked by rumors; late rumors linking verified URLs dropped early)
   │
-  ▼  Stage 1: Anthropic Message Batches API — claude-haiku-5-5 (Thinking: Disabled)
-  │    • Prompt Caching + XML-Sandboxed Prompt Injection Defense (escaped `<`/`>`)
-  │    • Strictly separated Verified & Rumor chunks (<= 30 items / 100k tokens per chunk)
+  ▼  Stage 1: Lossless Clustering & Fact Extraction (`AI_PROVIDER=openai_compat` default: `qwen4-35b-a3b` via Adaption Labs; or `AI_PROVIDER=anthropic`: `claude-haiku-5-5`)
+  │    • OpenAI-compatible SSE streaming + auto Model ID resolution via `GET /models` (or Anthropic Batch API + Prompt Caching)
+  │    • XML-Sandboxed Prompt Injection Defense (escaped `<`/`>`) + `<think>` block stripping
+  │    • Strictly separated Verified & Rumor chunks (<= 25 items / 100k tokens per chunk)
   │    • Lossless 5–10 Fact Extraction + URL Merging (preserves companion `extra_source_urls`) + Image Whitelist Gate 1
   │
-  ▼  Stage 2: Anthropic Message Batches API — claude-sonnet-5-5 (Adaptive Thinking: Medium)
+  ▼  Stage 2: Chief Thai Editor (`AI_PROVIDER=openai_compat` default: `qwen-SEA-LION-v5-397b-a17b-plus` via Adaption Labs; or `AI_PROVIDER=anthropic`: `claude-sonnet-5-5`)
   │    • Cross-day anti-duplication (past 7d verified + past 30d active rumor topics)
   │    • 3-Way Rumor-vs-Verified Deconfliction & UUID-scoped Rumor Graduation (semantic + deterministic URL overlap via `superseded_rumor_slugs`)
   │    • Category-adaptive 3–5 Section Thai Editorial Brief (zero N/A filler, Common Era years,
   │      zero Markdown leakage) + Audit Gate 2
-  │    • Explicit Option 3B Timeout Fallback (cancels batch at 20m & runs remaining chunks via Standard API)
+  │    • Automatic retry/backoff on 429/5xx & parameter clamping (OpenAI-compat) or Option 3B Timeout Fallback (Anthropic)
   │
   ▼  Supabase (PostgreSQL 15+ · Per-item Asia/Bangkok ISO week & cycle · Hardened Read-Only RLS)
   │
@@ -66,11 +67,11 @@ Ainews/
 │   ├── security_hardening.sql         # Idempotent RLS/privilege hardening & 3s anon statement_timeout
 │   └── seed_mock_data.sql             # Sample Thai editorial briefs for local testing
 ├── pipeline/                          # Python 3.11+ Data & AI Processing Pipeline
-│   ├── config.py                      # .env loader & Asia/Bangkok (UTC+7) 28h windowing
+│   ├── config.py                      # .env loader, AI_PROVIDER switch & Asia/Bangkok (UTC+7) 28h windowing
 │   ├── schemas.py                     # Pydantic contracts + per-item ICT week/cycle derivation
 │   ├── sources.py                     # Curated 15 RSS feeds & allowed_link_domains registry
 │   ├── prompts.py                     # Cacheable v2.4.2 prompts, XML sandboxing, plain-Thai research takeaways & Gates 1–2
-│   ├── main.py                        # Pipeline orchestrator (--dry-run, --batch-type, --lookback-hours)
+│   ├── main.py                        # Pipeline orchestrator (--dry-run, --provider, --batch-type, --lookback-hours)
 │   ├── requirements.txt
 │   ├── ingestion/
 │   │   ├── http_safety.py             # SSRF DNS/IP/redirect guard, 5MB stream cap & domain allowlist
@@ -80,13 +81,15 @@ Ainews/
 │   │   ├── image_extractor.py         # 3-Tier zero-cost external image extractor
 │   │   └── deduplicator.py            # Canonical URL dedup & strict verified/rumor stream isolation
 │   ├── ai_processor/
-│   │   ├── batch_client.py            # Anthropic Message Batches API + Option 3B Fallback
+│   │   ├── batch_client.py            # LLMRunner protocol, factory & Anthropic Message Batches + Option 3B Fallback
+│   │   ├── openai_compat_client.py    # OpenAI-compatible runner (Adaption Labs SSE streaming, /models resolver, <think> strip)
+│   │   ├── list_models.py             # Zero-cost CLI to inspect live provider model IDs & check resolution
 │   │   ├── stage1_haiku.py            # Stage 1 chunking, Gate 1 & companion extra_source_urls preservation
-│   │   └── stage2_opus.py             # Stage 2 editorial synthesis (Sonnet 5.5), Gate 2 & URL+semantic rumor graduation
+│   │   └── stage2_opus.py             # Stage 2 Thai editorial synthesis, Gate 2 & URL+semantic rumor graduation
 │   └── db/
 │       ├── supabase_client.py         # 7d verified + 30d active rumor dedup context, idempotent upsert & audit log
 │       ├── backfill_rumor_sources.py  # Safe dry-run/apply HN Algolia article backfill & confirmed-rumor audit
-│       └── check_connection.py        # Quick Supabase connectivity & table diagnostic
+│       └── check_connection.py        # Quick Supabase & active AI provider connectivity diagnostic
 ├── frontend/                          # React + TypeScript + Vite + Tailwind CSS Dashboard
 │   ├── vercel.json                    # Vercel CSP & security headers
 │   ├── public/                        # ainews-logo.jpg, favicon.svg, _headers, mock-media/
@@ -115,7 +118,11 @@ Ainews/
 
 ### 1. Environment Variables
 Copy `.env.example` to `.env` in the project root and populate your credentials (never commit `.env`):
-- `ANTHROPIC_API_KEY` — Anthropic Console API key
+- `AI_PROVIDER` — `openai_compat` (default, Adaption Labs) or `anthropic`
+- `OPENAI_COMPAT_BASE_URL` — Default `https://api.prod.adaptionlabs.ai/api/v1`
+- `ADAPTION_API_KEY` *(or `OPENAI_COMPAT_API_KEY`)* — Adaption Labs / OpenAI-compatible API key
+- `STAGE1_MODEL` / `STAGE2_MODEL` — Defaults to `qwen4-35b-a3b` / `qwen-SEA-LION-v5-397b-a17b-plus` when `openai_compat`, or `claude-haiku-5-5` / `claude-sonnet-5-5` when `anthropic`
+- *(Optional fallback)* `ANTHROPIC_API_KEY` — Anthropic Console API key when `AI_PROVIDER=anthropic`
 - `SUPABASE_URL` — Supabase Project URL
 - `SUPABASE_SERVICE_ROLE_KEY` — Supabase Service Role / Secret key (Backend writes only — never expose in frontend)
 - `SUPABASE_ANON_KEY` & `VITE_SUPABASE_ANON_KEY` — Supabase Publishable / Anon key (Frontend read-only)
@@ -132,8 +139,11 @@ python -m venv .venv
 # Windows
 .venv\Scripts\pip install -r pipeline/requirements.txt
 
-# 1) Verify Supabase connectivity & tables
+# 1) Verify Supabase connectivity, AI provider auth & live model ID resolution ($0)
 .venv\Scripts\python -m pipeline.db.check_connection
+
+# 1b) Standalone live model ID listing from Adaption Labs / active provider ($0)
+.venv\Scripts\python -m pipeline.ai_processor.list_models
 
 # 2) Run live Dry-Run (pulls real RSS, Hacker News, Lobste.rs & images — $0 AI/DB cost)
 .venv\Scripts\python -m pipeline.main --dry-run
@@ -161,10 +171,13 @@ npm run preview     # Preview production build locally
 Triggered **every day at 04:15 AM ICT** via [cron-job.org](https://cron-job.org) calling GitHub Actions `workflow_dispatch` REST API (`POST /repos/aiy157/AinewsByPP/actions/workflows/daily_news_pipeline.yml/dispatches`) — avoiding GitHub native `on: schedule` multi-hour queue delays.
 
 Configure these **Repository Secrets** in `Settings → Secrets and variables → Actions`:
-- `ANTHROPIC_API_KEY`
+- `ADAPTION_API_KEY` *(or `OPENAI_COMPAT_API_KEY` for `AI_PROVIDER=openai_compat`)*
+- *(Optional fallback)* `ANTHROPIC_API_KEY` *(if switching `vars.AI_PROVIDER=anthropic`)*
 - `SUPABASE_URL`
 - `SUPABASE_SERVICE_ROLE_KEY`
 - *(Optional)* `REDDIT_CLIENT_ID`, `REDDIT_CLIENT_SECRET`
+
+Optional **Repository Variables**: `AI_PROVIDER` (`openai_compat` default), `OPENAI_COMPAT_BASE_URL`, `STAGE1_MODEL`, `STAGE2_MODEL`.
 
 ### Vercel (Frontend Auto-Deploy)
 - **Root Directory:** `frontend`
@@ -178,7 +191,7 @@ Configure these **Repository Secrets** in `Settings → Secrets and variables �
 
 | Component | Tier / Pricing | Est. Monthly Cost |
 | :--- | :--- | :--- |
-| **Anthropic Batch API** (Haiku 5.5 + Sonnet 5.5 + Prompt Caching, 30 daily runs/mo) | 50% Batch discount + URL pre-dedup | **~$4.00 – $6.00 / mo** |
+| **AI Inference** (`AI_PROVIDER=openai_compat` Adaption Labs credits: `qwen4-35b-a3b` + `qwen-SEA-LION-v5-397b-a17b-plus`, or fallback `AI_PROVIDER=anthropic` Batch API) | Provider credit plan / Anthropic 50% Batch discount | **Provider credits** *(or ~$4–$6 / mo on Anthropic)* |
 | **Data Ingestion** (15 RSS Feeds, Hacker News Algolia, Lobste.rs, `og:image`) | Public / Free | **$0** |
 | **Supabase (PostgreSQL)** | Free Tier (500 MB) | **$0** |
 | **GitHub Actions** | Free Tier (2,000 mins/mo) | **$0** |

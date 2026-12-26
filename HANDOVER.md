@@ -43,12 +43,12 @@
    ├── Zero-Cost Pre-Dedup: pipeline/ingestion/deduplicator.py + supabase_client.py
    │     • อ่านบริบท `verified` 7 วัน + `rumor` 30 วันแบบแยกชุด URL (`PublishedDedupContext`)
    │     • Asymmetric Pre-Dedup: ข่าว `verified` ไม่ถูกบล็อกโดย `rumor` เก่า (ให้ข่าวทางการเข้ามากลืน/ลบข่าวลือได้เสมอ) และตัด late rumor ที่ลิงก์ข่าว `verified` แล้วทิ้งฟรี
-   ├── Stage 1: pipeline/ai_processor/stage1_haiku.py (claude-haiku-5-5 · Thinking: disabled)
-   │     • Batch API (ลด 50%) + Prompt Caching + XML Sandbox (escape < / >) + Option 3B Timeout Fallback (20 นาที)
-   │     • แยก verified / rumor เด็ดขาด (<= 30 ชิ้น / 100k tokens ต่อ chunk) + Gate 1 Whitelist (รวมและคง `extra_source_urls` แบบ deterministic)
-   ├── Stage 2: pipeline/ai_processor/stage2_opus.py (ค่าเริ่มต้น: claude-sonnet-5-5 · Adaptive Thinking: medium)
-   │     • Prompt v2.3.0 (max_tokens: 40000) + เทียบข่าวลือ/ข่าวจริง 3 ทาง (ย้อนหลัง 30 วันสำหรับข่าวลือ) + ลบข่าวลือเก่าเมื่อมีข่าวทางการยืนยันทั้งแบบ semantic (`superseded_rumor_slugs`) และ exact canonical URL overlap (ล็อก UUID)
-   │     • หัวข้อภาษาไทยปรับตามหมวด 3–5 หัวข้อ (ห้าม N/A filler) · ปี ค.ศ. เท่านั้น · ปลอด Markdown ดิบ + Gate 2
+   ├── Stage 1: pipeline/ai_processor/stage1_haiku.py (ค่าเริ่มต้น AI_PROVIDER=openai_compat: Adaption Labs qwen4-35b-a3b | fallback anthropic: claude-haiku-5-5)
+   │     • ผ่าน `LLMRunner` (`OpenAICompatRunner` SSE streaming + auto Model ID resolution จาก `GET /models` + ตัด `<think>`, หรือ `AnthropicBatchRunner` + Option 3B Fallback)
+   │     • แยก verified / rumor เด็ดขาด (<= 25 ชิ้น / 100k tokens ต่อ chunk) + XML Sandbox + Gate 1 Whitelist (รวมและคง `extra_source_urls` แบบ deterministic)
+   ├── Stage 2: pipeline/ai_processor/stage2_opus.py (ค่าเริ่มต้น AI_PROVIDER=openai_compat: Adaption Labs qwen-SEA-LION-v5-397b-a17b-plus | fallback anthropic: claude-sonnet-5-5)
+   │     • Prompt v2.4.2 + เทียบข่าวลือ/ข่าวจริง 3 ทาง (ย้อนหลัง 30 วันสำหรับข่าวลือ) + ลบข่าวลือเก่าเมื่อมีข่าวทางการยืนยันทั้งแบบ semantic (`superseded_rumor_slugs`) และ exact canonical URL overlap (ล็อก UUID)
+   │     • หัวข้อภาษาไทยปรับตามหมวด 3–5 หัวข้อ (ห้าม N/A filler, `benchmarks_testing` เพิ่ม `เข้าใจง่ายใน 1 ประโยค:`) · ปี ค.ศ. เท่านั้น · ปลอด Markdown ดิบ + Gate 2
    └── DB Write: pipeline/db/supabase_client.py + pipeline/schemas.py
          • derive_ict_week_and_cycle() คำนวณ week_id & batch_type รายชิ้นจาก published_at เวลาไทย
          • กัน URL ซ้ำใน Batch เดียวกัน + Upsert idempotent ลง public.news_items + บันทึก public.pipeline_runs
@@ -72,7 +72,8 @@
 | **1 ธ.ค. 2026** | `23845ed`, `b89d10e` | **Black-Box QA ชุดที่ 2 (`Qa_test01.md` 15 ข้อ → ตรวจซ้ำ `Qa_test02_regression.md`):**<br>- เจ้าของงานยืนยัน 2 กฎเพิ่ม: (1) **แสดงปุ่มแท็กบริษัทครบทุกค่ายเหมือนเดิม** แต่เพิ่มคอนทราสต์สถานะ `disabled` ให้อ่านชัดทั้ง Light/Dark Mode, (2) คง **ค้นหาทั้งคลังเป็นค่าเริ่มต้น** พร้อมสวิตช์ `[ทั้งคลัง \| ฉบับนี้]` ติดช่องค้นหาและเปลี่ยนป้าย Dropdown วันที่เป็น `ค้นหาทุกวัน (ทั้งคลัง)`<br>- แก้ `QA-CRIT-01` (คำนวณสัปดาห์/ช่วงวันจาก `published_at` เวลาไทยทั้ง Frontend และ `schemas.py`), `QA-CRIT-02` (`URL > localStorage`), สร้าง `EditorialSelect.tsx` แทน `<select>`, `ResizeObserver` ปุ่มเลื่อนแท็บทุกขนาดจอ, Mobile `ตัวกรอง` Drawer, การ์ด `<a href="?news=...">` รองรับ Middle-click, เพิ่ม `FooterInfoModal.tsx`, เพิ่ม `extra_source_urls` + batch URL dedup ใน Pipeline และอัปเดต `Project detail.md` + `README.md` |
 | **1 ธ.ค. 2026 (รอบ 3)** | `78f3171` | **QA Verification รอบที่ 3 (`Qa_test03_final.md`) + เสริม Rumor Graduation & Backfill:**<br>- ปิด `QA-R3-MAJ-01`: สลับธีมแบบ Atomic 1-Frame (`useLayoutEffect` + `html.theme-switching` + ลบ `transition-all` บนการ์ด/ปุ่มเลื่อนแท็บและ `transition` บน `body`)<br>- ปิด `QA-R3-MIN-01`: ล็อก `shrink-0 whitespace-nowrap` ให้โลโก้ `AINEWS` และซ่อนคำ `"บันทึก"` ใต้ `375px` เพื่อให้จอ `360×800` ไม่ตัดตัว `S`<br>- ปิด `QA-R3-MIN-02`: แสดง `กำลังโหลด...` บนวัน/สัปดาห์ขอบตัดระหว่าง Hydrate, แสดง `tldr_th` เต็มบน Hero Card + ปรับ `truncateThaiAtWordBoundary`, แยกป้าย `บทความต้นทาง` vs `กระทู้คอมมูนิตี้` ใน `ReaderModal.tsx`<br>- แก้บั๊ก `stage1_haiku.py` ที่เคยตัด `extra_source_urls` ทิ้ง, ขยาย Rumor-to-Official Graduation เป็น 30 วัน + Asymmetric URL Pre-Dedup + Exact URL Graduation ใน `stage2_opus.py`, เพิ่ม `pipeline/db/backfill_rumor_sources.py`, และรันยืนยัน `security_hardening.sql` ครบ 4/4 บน Production DB |
 | **1 ธ.ค. 2026 (รอบ 4)** | `7331ba3`, `6b0269c` | **QA Round 4 Polish (`Qa_test04.md` — คะแนน `9.1/10` → เก็บงาน Minor 4/4):**<br>- ปิด `QA-R4-MIN-01`: รัน `backfill_rumor_sources.py --apply` บน Production DB (อัปเกรดใช้ HN Algolia lightweight endpoint `tags=story,story_<id>`) เติมลิงก์ `บทความต้นทาง` ให้แถวข่าวลือเก่าครบแล้ว<br>- ปิด `QA-R4-MIN-02`: เปลี่ยนชื่อบริษัทบน `NewsCard.tsx` เป็นแท็ก pill เล็ก ไม่มีจุดคั่น `·` ลอยค้างบน `360×800`<br>- ปิด `QA-R4-MIN-03`: เพิ่ม `compactLabel` (`W49 · 30 พ.ย.–6 ธ.ค.`) บน `EditorialSelect.tsx`/`FilterBar.tsx` สำหรับจอมือถือ `<640px` พร้อมจูน padding ให้แสดงครบไม่ตัดคำ<br>- ปิด `QA-R4-MIN-04`: เสริมกฎคำเชื่อมประโยคที่ 2 ใน `tldr_th` และพาดหัวภาษาไทยอ่านง่ายสำหรับ `benchmarks_testing` ใน `prompts.py` |
-| **2 ธ.ค. 2026 (รอบ 6)** | `d55278e`, `a5aa3d7`, *(รอบล่าสุด)* | **QA Round 6 Sign-Off (`Qa_test06.md` — คะแนน `9.7/10` → ปิด `QA-R6-MIN-01`):**<br>- ยืนยันผลรอบข่าวใหม่ `1–2 ธ.ค. 2026` บน Production: แบ่งวัน/สัปดาห์ `W49` (28 ข่าว) แม่นยำ 100%, ข่าวลือ Anthropic ถูกอัปเกรด/ลบเป็นข่าวทางการอัตโนมัติไม่ซ้ำซ้อน, และสำนวนเชื่อมประโยคผ่านทุกใบ<br>- ปิด `QA-R6-MIN-01`: เพิ่ม `frontend/src/lib/researchGlossary.ts` + กล่อง `เข้าใจง่ายใน 1 ประโยค` และ `ศัพท์เทคนิคในบทความนี้` ใน `ReaderModal.tsx` (ครอบคลุมทันทีทั้งงานวิจัยเก่าอย่าง `TesseraKV`/`JS²` และข่าวใหม่), อัปเกรด `prompts.py` (`v2.4.2`) เพิ่มหัวข้อบังคับ `เข้าใจง่ายใน 1 ประโยค:` + วงเล็บอธิบายศัพท์วิจัยครั้งแรกที่ปรากฏในหมวด `benchmarks_testing` พร้อม Gate 2 check |
+| **2 ธ.ค. 2026 (รอบ 6)** | `d55278e`, `a5aa3d7`, `b1e681f` | **QA Round 6 Sign-Off (`Qa_test06.md` — คะแนน `9.7/10` → ปิด `QA-R6-MIN-01`):**<br>- ยืนยันผลรอบข่าวใหม่ `1–2 ธ.ค. 2026` บน Production: แบ่งวัน/สัปดาห์ `W49` (28 ข่าว) แม่นยำ 100%, ข่าวลือ Anthropic ถูกอัปเกรด/ลบเป็นข่าวทางการอัตโนมัติไม่ซ้ำซ้อน, และสำนวนเชื่อมประโยคผ่านทุกใบ<br>- ปิด `QA-R6-MIN-01`: เพิ่ม `frontend/src/lib/researchGlossary.ts` + กล่อง `เข้าใจง่ายใน 1 ประโยค` และ `ศัพท์เทคนิคในบทความนี้` ใน `ReaderModal.tsx` (ครอบคลุมทันทีทั้งงานวิจัยเก่าอย่าง `TesseraKV`/`JS²` และข่าวใหม่), อัปเกรด `prompts.py` (`v2.4.2`) เพิ่มหัวข้อบังคับ `เข้าใจง่ายใน 1 ประโยค:` + วงเล็บอธิบายศัพท์วิจัยครั้งแรกที่ปรากฏในหมวด `benchmarks_testing` พร้อม Gate 2 check |
+| **26 ธ.ค. 2026** | *(รอบล่าสุด)* | **Multi-Provider API Support (Adaption Labs OpenAI-Compatible):**<br>- เพิ่ม `pipeline/ai_processor/openai_compat_client.py` (`OpenAICompatRunner` ใช้ `httpx` + SSE Streaming + auto-resolve Model ID ผ่าน `GET /models` + ตัด `<think>...</think>` + auto-clamp `max_tokens` + retry 429/5xx) และสลับ `AI_PROVIDER` (`openai_compat` ค่าเริ่มต้น: Stage 1 `qwen4-35b-a3b` + Stage 2 `qwen-SEA-LION-v5-397b-a17b-plus`, คง `anthropic` ไว้เป็น fallback)<br>- เพิ่ม `pipeline/ai_processor/list_models.py`, อัปเกรด `check_connection.py`, `main.py` (`--provider`), `.env.example` และ `.github/workflows/daily_news_pipeline.yml` พร้อม offline unit test ผ่านครบ 8/8 |
 
 ---
 
@@ -136,7 +137,7 @@
 | **Frontend Security & Tests** | `frontend/vercel.json`, `frontend/public/_headers`, `frontend/scripts/qa-regression.mjs` (`npm test`) |
 | **Backend Pipeline** | `pipeline/main.py`, `config.py`, `sources.py`, `schemas.py`, `prompts.py` |
 | **Ingestion & Safety** | `pipeline/ingestion/http_safety.py`, `rss_fetcher.py`, `community_rumor_fetcher.py`, `reddit_fetcher.py`, `image_extractor.py`, `deduplicator.py` |
-| **AI & Database** | `pipeline/ai_processor/batch_client.py`, `stage1_haiku.py`, `stage2_opus.py`, `pipeline/db/supabase_client.py`, `backfill_rumor_sources.py`, `check_connection.py` |
+| **AI & Database** | `pipeline/ai_processor/batch_client.py`, `openai_compat_client.py`, `list_models.py`, `stage1_haiku.py`, `stage2_opus.py`, `pipeline/db/supabase_client.py`, `backfill_rumor_sources.py`, `check_connection.py` |
 | **Database & CI/CD** | `supabase/schema.sql`, `supabase/security_hardening.sql`, `.github/workflows/daily_news_pipeline.yml`, `.env.example` |
 | **Project Docs** | `Project detail.md`, `README.md`, `HANDOVER.md` |
 
@@ -146,9 +147,9 @@
 
 ### 7.1 บัญชีและตัวแปรสภาพแวดล้อมที่ต้องส่งมอบ (ไม่ระบุค่าจริงในไฟล์นี้)
 - **GitHub Repository Secrets (`Settings → Secrets and variables → Actions`):**
-  - `ANTHROPIC_API_KEY`, `SUPABASE_URL`, `SUPABASE_SERVICE_ROLE_KEY`, *(Optional)* `REDDIT_CLIENT_ID`, `REDDIT_CLIENT_SECRET`
+  - `ADAPTION_API_KEY` *(หรือ `OPENAI_COMPAT_API_KEY`)*, `SUPABASE_URL`, `SUPABASE_SERVICE_ROLE_KEY`, *(Optional fallback)* `ANTHROPIC_API_KEY`, *(Optional)* `REDDIT_CLIENT_ID`, `REDDIT_CLIENT_SECRET`
 - **GitHub Repository Variables (Optional):**
-  - `STAGE1_MODEL` (`claude-haiku-5-5`), `STAGE2_MODEL` (`claude-sonnet-5-5`), `STAGE2_THINKING_BUDGET` (`4000`)
+  - `AI_PROVIDER` (`openai_compat` ค่าเริ่มต้น หรือ `anthropic`), `OPENAI_COMPAT_BASE_URL` (`https://api.prod.adaptionlabs.ai/api/v1`), `STAGE1_MODEL` (`qwen4-35b-a3b` / `claude-haiku-5-5`), `STAGE2_MODEL` (`qwen-SEA-LION-v5-397b-a17b-plus` / `claude-sonnet-5-5`), `STAGE2_THINKING_BUDGET` (`4000`)
 - **Vercel (`Root Directory = frontend`, Build `npm run build`, Output `dist`):**
   - `VITE_SUPABASE_URL`, `VITE_SUPABASE_ANON_KEY` (Public Anon Key เท่านั้น)
 - **cron-job.org (ปลุก GitHub Actions ทุกวัน 04:15 น. Asia/Bangkok):**
@@ -166,9 +167,10 @@ npm test
 npx tsc --noEmit
 npm run build
 
-# 2) Backend Syntax Check + Connectivity + Dry-Run ($0 AI/DB Cost)
+# 2) Backend Syntax Check + Model Listing + Connectivity + Dry-Run ($0 AI/DB Cost)
 cd ..
-.venv\Scripts\python -m py_compile pipeline/main.py pipeline/schemas.py pipeline/prompts.py pipeline/config.py pipeline/db/supabase_client.py pipeline/ingestion/rss_fetcher.py pipeline/ingestion/community_rumor_fetcher.py pipeline/ingestion/deduplicator.py pipeline/ingestion/http_safety.py
+.venv\Scripts\python -m py_compile pipeline/main.py pipeline/schemas.py pipeline/prompts.py pipeline/config.py pipeline/ai_processor/batch_client.py pipeline/ai_processor/openai_compat_client.py pipeline/ai_processor/list_models.py pipeline/ai_processor/stage1_haiku.py pipeline/ai_processor/stage2_opus.py pipeline/db/supabase_client.py pipeline/db/check_connection.py pipeline/ingestion/rss_fetcher.py pipeline/ingestion/community_rumor_fetcher.py pipeline/ingestion/deduplicator.py pipeline/ingestion/http_safety.py
+.venv\Scripts\python -m pipeline.ai_processor.list_models
 .venv\Scripts\python -m pipeline.db.check_connection
 .venv\Scripts\python -m pipeline.main --dry-run
 ```

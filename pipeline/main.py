@@ -1,12 +1,14 @@
 """
-Main Orchestrator for Ainews Automated Daily AI News Pipeline (Haiku 5.5 + Sonnet 5.5).
+Main Orchestrator for Ainews Automated Daily AI News Pipeline.
+Supports OpenAI-compatible APIs (default: Adaption Labs Qwen 4 35B A3B + Qwen SEA-LION v5 397B A17B Plus)
+and Anthropic Message Batches API (`AI_PROVIDER=anthropic`).
 Usage:
   - Test live RSS + Community + Image extraction with zero AI/DB cost:
       python -m pipeline.main --dry-run
   - Full production run (daily 28h window, URL pre-dedup + 3-way rumor-vs-verified check):
       python -m pipeline.main
-  - Override lookback hours or cycle tag:
-      python -m pipeline.main --lookback-hours 48 --batch-type midweek
+  - Override provider, lookback hours, or cycle tag:
+      python -m pipeline.main --provider openai_compat --lookback-hours 48 --batch-type midweek
 """
 
 from __future__ import annotations
@@ -16,9 +18,9 @@ import json
 import logging
 import sys
 from datetime import datetime
-from typing import Any, Dict, List, Optional, Set
+from typing import Any, Dict, List, Optional
 
-from pipeline.ai_processor.batch_client import AnthropicBatchRunner
+from pipeline.ai_processor.batch_client import create_llm_runner
 from pipeline.ai_processor.stage1_haiku import (
     build_token_budgeted_chunks,
     run_stage1_haiku,
@@ -57,13 +59,17 @@ def calculate_estimated_cost_usd(
     s2_out: int,
     s2_fallback: bool,
     stage2_model: str = "claude-sonnet-5-5",
+    ai_provider: str = "anthropic",
 ) -> float:
     """
-    Estimates Anthropic API spend in USD based on Batch API (50% off) vs Standard API rates:
-      - Stage 1 (Haiku tier):  Batch $0.50/M in, $2.50/M out  | Standard $1.00/M in, $5.00/M out
-      - Stage 2 (Sonnet tier): Batch $1.50/M in, $7.50/M out  | Standard $3.00/M in, $15.00/M out
-      - Stage 2 (Opus tier):   Batch $2.50/M in, $12.50/M out | Standard $5.00/M in, $25.00/M out
+    Estimates API spend in USD.
+    - For 'anthropic': uses Anthropic Batch API (50% off) vs Standard API rates.
+    - For 'openai_compat' (e.g., Adaption Labs credits / custom hosted endpoints):
+      returns 0.0 because billing uses provider-specific credit plans.
     """
+    if ai_provider != "anthropic":
+        return 0.0
+
     s1_mult = 2.0 if s1_fallback else 1.0
     s2_mult = 2.0 if s2_fallback else 1.0
 
@@ -85,7 +91,13 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument(
         "--dry-run",
         action="store_true",
-        help="Run live RSS + Community + Image ingestion & token estimation without calling Anthropic API or writing to Supabase.",
+        help="Run live RSS + Community + Image ingestion & token estimation without calling AI API or writing to Supabase.",
+    )
+    parser.add_argument(
+        "--provider",
+        choices=["auto", "openai_compat", "anthropic"],
+        default="auto",
+        help="Override AI provider (default: auto from AI_PROVIDER / .env).",
     )
     parser.add_argument(
         "--batch-type",
@@ -112,9 +124,10 @@ def run_pipeline(
     batch_type_arg: str = "auto",
     lookback_hours: Optional[int] = None,
     skip_og_images: bool = False,
+    provider_arg: str = "auto",
 ) -> int:
     started_at_utc = datetime.now(UTC_TZ)
-    config = load_config()
+    config = load_config(override_provider=provider_arg)
     if skip_og_images:
         config = config.__class__(**{**config.__dict__, "enable_og_image_fetch": False})
 
@@ -130,8 +143,9 @@ def run_pipeline(
 
     logger.info("======================================================================")
     logger.info(
-        "AINEWS DAILY PIPELINE START | mode=%s | week_id=%s | batch_type=%s | s1=%s | s2=%s",
+        "AINEWS DAILY PIPELINE START | mode=%s | provider=%s | week_id=%s | batch_type=%s | s1=%s | s2=%s",
         "DRY-RUN" if dry_run else "PRODUCTION",
+        config.ai_provider,
         week_id,
         batch_type,
         config.stage1_model,
@@ -226,6 +240,7 @@ def run_pipeline(
 
         preview_payload = {
             "mode": "dry_run",
+            "ai_provider": config.ai_provider,
             "week_id": week_id,
             "batch_type": batch_type,
             "stage1_model": config.stage1_model,
@@ -251,14 +266,19 @@ def run_pipeline(
         )
 
         logger.info("------------------- DRY-RUN SUMMARY -------------------")
-        logger.info("Models configured          : Stage1=%s | Stage2=%s", config.stage1_model, config.stage2_model)
+        logger.info(
+            "AI Provider & Models       : provider=%s | Stage1=%s | Stage2=%s",
+            config.ai_provider,
+            config.stage1_model,
+            config.stage2_model,
+        )
         logger.info("Dropped already-in-DB URLs : %d (verified=%d, rumor=%d)", dropped_verified_urls + dropped_rumor_urls, dropped_verified_urls, dropped_rumor_urls)
         logger.info("New Verified RSS items     : %d / %d", len(verified_items), config.max_verified_items)
         logger.info("New Rumor Community items  : %d / %d", len(rumor_items), config.max_rumor_items)
         logger.info("Items with real images     : %d / %d", images_found, total_raw)
         logger.info("Stage 1 planned chunks     : %d (est. %d input tokens)", len(v_chunks) + len(r_chunks), est_s1_input_tokens)
         logger.info("Preview JSON saved to      : %s", preview_path)
-        logger.info("Anthropic API & Supabase   : SKIPPED ($0.00 spent)")
+        logger.info("AI Provider & Supabase     : SKIPPED ($0.00 spent)")
         logger.info("-------------------------------------------------------")
         return 0
 
@@ -269,10 +289,10 @@ def run_pipeline(
         return 0
 
     # ------------------------------------------------------------------
-    # STEP 2: Initialize Anthropic Client
+    # STEP 2: Initialize Active AI Provider Runner
     # ------------------------------------------------------------------
     assert db is not None
-    runner = AnthropicBatchRunner(config.anthropic_api_key)
+    runner = create_llm_runner(config)
 
     s1_in = s1_out = s2_in = s2_out = 0
     s1_fallback = s2_fallback = False
@@ -336,6 +356,7 @@ def run_pipeline(
             s2_out,
             s2_fallback,
             stage2_model=config.stage2_model,
+            ai_provider=config.ai_provider,
         )
 
         db.record_pipeline_run(
@@ -376,6 +397,7 @@ def run_pipeline(
             s2_out,
             s2_fallback,
             stage2_model=config.stage2_model,
+            ai_provider=config.ai_provider,
         )
         db.record_pipeline_run(
             week_id=week_id,
@@ -407,5 +429,6 @@ if __name__ == "__main__":
         batch_type_arg=args.batch_type,
         lookback_hours=args.lookback_hours,
         skip_og_images=args.skip_og_images,
+        provider_arg=args.provider,
     )
     sys.exit(exit_code)

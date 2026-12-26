@@ -23,14 +23,60 @@ load_dotenv(PROJECT_ROOT / ".env")
 ICT_TZ = ZoneInfo(os.getenv("TIMEZONE", "Asia/Bangkok"))
 UTC_TZ = timezone.utc
 
+DEFAULT_OPENAI_COMPAT_BASE_URL = "https://api.prod.adaptionlabs.ai/api/v1"
+DEFAULT_OPENAI_COMPAT_STAGE1_MODEL = "qwen4-35b-a3b"
+DEFAULT_OPENAI_COMPAT_STAGE2_MODEL = "qwen-SEA-LION-v5-397b-a17b-plus"
+DEFAULT_ANTHROPIC_STAGE1_MODEL = "claude-haiku-5-5"
+DEFAULT_ANTHROPIC_STAGE2_MODEL = "claude-sonnet-5-5"
+
+
+def normalize_ai_provider(
+    raw_provider: str,
+    *,
+    has_openai_compat_key: bool = False,
+    has_anthropic_key: bool = False,
+) -> str:
+    """
+    Normalizes AI_PROVIDER into canonical 'openai_compat' or 'anthropic'.
+    When unset/auto: prefers 'openai_compat' if ADAPTION_API_KEY/OPENAI_COMPAT_API_KEY
+    is present, else 'anthropic' if ANTHROPIC_API_KEY is present, else 'openai_compat'.
+    """
+    cleaned = (raw_provider or "").strip().lower()
+    if cleaned in ("openai_compat", "openai", "adaption", "adaptionlabs", "adaptionlab"):
+        return "openai_compat"
+    if cleaned in ("anthropic", "claude"):
+        return "anthropic"
+    if cleaned in ("", "auto"):
+        if has_openai_compat_key:
+            return "openai_compat"
+        if has_anthropic_key:
+            return "anthropic"
+        return "openai_compat"
+    raise ValueError(
+        f"Unsupported AI_PROVIDER='{raw_provider}'. Expected 'openai_compat' or 'anthropic'."
+    )
+
 
 @dataclass(frozen=True)
 class PipelineConfig:
-    # Anthropic API & Models
-    anthropic_api_key: str
+    # Active AI Provider ('openai_compat' | 'anthropic') & Models
+    ai_provider: str
     stage1_model: str
     stage2_model: str
     stage2_thinking_budget: int
+
+    # OpenAI-Compatible API (e.g., Adaption Labs https://api.prod.adaptionlabs.ai/api/v1)
+    openai_compat_base_url: str
+    openai_compat_api_key: str
+    openai_compat_max_tokens: int
+    openai_compat_request_timeout_seconds: int
+    openai_compat_stream: bool
+    openai_compat_json_mode: bool
+    openai_compat_temperature: Optional[float]
+    openai_compat_max_concurrency: int
+
+    # Anthropic API (Optional / Fallback Provider)
+    anthropic_api_key: str
 
     # Batch API Polling & Fallback Timeouts (Option 3B: total <= 45 mins)
     batch_stage1_timeout_seconds: int
@@ -61,12 +107,62 @@ class PipelineConfig:
     og_image_max_fetches: int
 
 
-def load_config() -> PipelineConfig:
+def load_config(override_provider: Optional[str] = None) -> PipelineConfig:
+    openai_compat_api_key = (
+        os.getenv("OPENAI_COMPAT_API_KEY", "").strip()
+        or os.getenv("ADAPTION_API_KEY", "").strip()
+    )
+    anthropic_api_key = os.getenv("ANTHROPIC_API_KEY", "").strip()
+
+    raw_provider = (
+        override_provider
+        if override_provider and override_provider != "auto"
+        else os.getenv("AI_PROVIDER", "")
+    )
+    ai_provider = normalize_ai_provider(
+        raw_provider,
+        has_openai_compat_key=bool(openai_compat_api_key),
+        has_anthropic_key=bool(anthropic_api_key),
+    )
+
+    default_s1 = (
+        DEFAULT_OPENAI_COMPAT_STAGE1_MODEL
+        if ai_provider == "openai_compat"
+        else DEFAULT_ANTHROPIC_STAGE1_MODEL
+    )
+    default_s2 = (
+        DEFAULT_OPENAI_COMPAT_STAGE2_MODEL
+        if ai_provider == "openai_compat"
+        else DEFAULT_ANTHROPIC_STAGE2_MODEL
+    )
+
+    raw_temp = os.getenv("OPENAI_COMPAT_TEMPERATURE", "").strip()
+    parsed_temp = float(raw_temp) if raw_temp else None
+
+    openai_compat_base_url = (
+        os.getenv("OPENAI_COMPAT_BASE_URL", "").strip()
+        or os.getenv("ADAPTION_BASE_URL", "").strip()
+        or DEFAULT_OPENAI_COMPAT_BASE_URL
+    ).rstrip("/")
+
     return PipelineConfig(
-        anthropic_api_key=os.getenv("ANTHROPIC_API_KEY", "").strip(),
-        stage1_model=os.getenv("STAGE1_MODEL", "claude-haiku-5-5").strip(),
-        stage2_model=os.getenv("STAGE2_MODEL", "claude-sonnet-5-5").strip(),
+        ai_provider=ai_provider,
+        stage1_model=os.getenv("STAGE1_MODEL", "").strip() or default_s1,
+        stage2_model=os.getenv("STAGE2_MODEL", "").strip() or default_s2,
         stage2_thinking_budget=int(os.getenv("STAGE2_THINKING_BUDGET", "4000")),
+        openai_compat_base_url=openai_compat_base_url,
+        openai_compat_api_key=openai_compat_api_key,
+        openai_compat_max_tokens=int(os.getenv("OPENAI_COMPAT_MAX_TOKENS", "32768")),
+        openai_compat_request_timeout_seconds=int(
+            os.getenv("OPENAI_COMPAT_REQUEST_TIMEOUT_SECONDS", "600")
+        ),
+        openai_compat_stream=os.getenv("OPENAI_COMPAT_STREAM", "true").lower() == "true",
+        openai_compat_json_mode=os.getenv("OPENAI_COMPAT_JSON_MODE", "false").lower() == "true",
+        openai_compat_temperature=parsed_temp,
+        openai_compat_max_concurrency=max(
+            1, min(4, int(os.getenv("OPENAI_COMPAT_MAX_CONCURRENCY", "1")))
+        ),
+        anthropic_api_key=anthropic_api_key,
         batch_stage1_timeout_seconds=int(os.getenv("BATCH_STAGE1_TIMEOUT_SECONDS", "1200")),
         batch_stage2_timeout_seconds=int(os.getenv("BATCH_STAGE2_TIMEOUT_SECONDS", "1200")),
         batch_poll_interval_seconds=int(os.getenv("BATCH_POLL_INTERVAL_SECONDS", "30")),

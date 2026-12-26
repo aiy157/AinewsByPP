@@ -14,8 +14,8 @@ from typing import Any, Dict, List, Set, Tuple
 from urllib.parse import urlparse
 
 from pipeline.ai_processor.batch_client import (
-    AnthropicBatchRunner,
     BatchExecutionResult,
+    LLMRunner,
 )
 from pipeline.config import PROJECT_ROOT, PipelineConfig, estimate_tokens
 from pipeline.ingestion.http_safety import is_official_domain as _is_official_domain
@@ -111,16 +111,17 @@ def build_token_budgeted_chunks(
 
 
 def run_stage1_haiku(
-    runner: AnthropicBatchRunner,
+    runner: LLMRunner,
     config: PipelineConfig,
     verified_items: List[RawScrapedItem],
     rumor_items: List[RawScrapedItem],
 ) -> Tuple[List[Stage1ClusterItem], BatchExecutionResult]:
     """
-    Executes Stage 1 (claude-haiku-5-5, thinking disabled) across all token-budgeted chunks
-    in one Anthropic Message Batch using `pipeline.prompts.build_stage1_message_params`,
-    then validates & audits every returned cluster via `parse_and_audit_stage1`.
+    Executes Stage 1 (lossless clustering & fact extraction) across all token-budgeted
+    chunks using `pipeline.prompts.build_stage1_message_params`, then validates & audits
+    every returned cluster via `parse_and_audit_stage1`.
     """
+    stage_label = f"Stage1-{config.stage1_model}"
     verified_chunks = build_token_budgeted_chunks(
         verified_items, status="verified", max_input_tokens=config.stage1_max_input_tokens_per_chunk
     )
@@ -158,7 +159,7 @@ def run_stage1_haiku(
         requests=batch_requests,
         timeout_seconds=config.batch_stage1_timeout_seconds,
         poll_interval_seconds=config.batch_poll_interval_seconds,
-        stage_label="Stage1-Haiku",
+        stage_label=stage_label,
     )
 
     # Save raw paid Stage 1 outputs immediately to gitignored pipeline/data/
@@ -254,10 +255,11 @@ def run_stage1_haiku(
                     )
                 )
         except Exception as exc:
-            logger.error("[Stage1-Haiku] Failed parsing output for %s: %s", chunk_id, exc)
+            logger.error("[%s] Failed parsing output for %s: %s", stage_label, chunk_id, exc)
 
     logger.info(
-        "[Stage1-Haiku] Produced %d validated lossless clusters (in=%d, out=%d, fallback=%s).",
+        "[%s] Produced %d validated lossless clusters (in=%d, out=%d, fallback=%s).",
+        stage_label,
         len(validated_clusters),
         exec_result.input_tokens,
         exec_result.output_tokens,
