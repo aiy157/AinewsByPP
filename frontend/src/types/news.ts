@@ -1,6 +1,6 @@
 export type BatchType = 'midweek' | 'weekend';
 export type CycleFilter = 'all' | 'midweek' | 'weekend';
-export type ViewMode = 'daily' | 'weekly';
+export type ViewMode = 'daily' | 'weekly' | 'all';
 export type SortOrder = 'latest' | 'importance';
 export type NewsStatus = 'verified' | 'rumor';
 

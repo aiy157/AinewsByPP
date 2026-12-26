@@ -10,7 +10,7 @@
 **AINEWS** คือเว็บวารสารสรุปและวิเคราะห์ข่าววงการ AI ภาษาไทยแบบอัตโนมัติรายวัน แบ่งออกเป็น 3 ส่วนหลัก:
 1. **Data & AI Pipeline (`pipeline/` — Python 3.11+):** ดึงข่าวจาก 15 RSS Feeds + Hacker News + Lobste.rs (+ Reddit OAuth2 เสริม) ผ่านระบบป้องกัน SSRF → ตัด URL ซ้ำกับ DB ฟรี → ประมวลผล AI 2 ด่านรองรับทั้ง **OpenAI-compatible API** (`AI_PROVIDER=openai_compat`, ค่าเริ่มต้น Adaption Labs: `qwen4-35b-a3b` → `qwen-SEA-LION-v5-397b-a17b-plus`) และ **Anthropic Message Batches API** (`AI_PROVIDER=anthropic`: `claude-haiku-5-5` → `claude-sonnet-5-5`) → เขียนลง Supabase
 2. **Database (`supabase/` — PostgreSQL 15+):** ตาราง `public.news_items` (Public Read-Only ผ่าน RLS) และ `public.pipeline_runs` (Backend Service-Role Only)
-3. **Web Dashboard (`frontend/` — React 18 + TypeScript + Vite + Tailwind CSS):** ดีไซน์ International Broadsheet รองรับโหมดรายวัน/รายสัปดาห์, URL Routing เต็มรูปแบบ, ค้นหาหลายคำทั้งคลัง, ป้ายระดับความน่าเชื่อถือ 5 ระดับ, Light/Dark Mode, ฟอนต์ 3 ระดับ และ Mobile Drawer
+3. **Web Dashboard (`frontend/` — React 18 + TypeScript + Vite + Tailwind CSS):** ดีไซน์ International Broadsheet รองรับโหมดรายวัน/รายสัปดาห์/ทั้งหมด (`?mode=all` พร้อมปุ่มโหลดเพิ่ม `+30 ข่าว`), URL Routing เต็มรูปแบบ, ค้นหาหลายคำทั้งคลัง, ป้ายระดับความน่าเชื่อถือ 5 ระดับ, Light/Dark Mode, ฟอนต์ 3 ระดับ และ Mobile Drawer
 
 ```text
 cron-job.org (04:15 ICT ทุกวัน)

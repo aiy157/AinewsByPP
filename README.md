@@ -47,7 +47,7 @@ Daily Schedule (04:15 AM ICT via cron-job.org -> GitHub Actions workflow_dispatc
 ---
 
 ## Key Frontend Capabilities
-- **2-Mode Daily & Weekly Viewer:** Both modes derive exact day, ISO week (`Mon–Sun`), and cycle (`Mon–Thu` / `Fri–Sun`) strictly from `published_at` in `Asia/Bangkok` using Common Era (`ค.ศ.`) dates. Includes a Quiet-Day Continuation Panel when the latest day has fewer than 3 stories.
+- **3-Mode Daily, Weekly & All Archive Viewer:** Switch seamlessly between **รายวัน**, **รายสัปดาห์**, and **ทั้งหมด** (`?mode=all` with progressive `+30` load-more pagination). Daily and weekly modes derive exact day, ISO week (`Mon–Sun`), and cycle (`Mon–Thu` / `Fri–Sun`) strictly from `published_at` in `Asia/Bangkok` using Common Era (`ค.ศ.`) dates. Includes a Quiet-Day Continuation Panel when the latest day has fewer than 3 stories.
 - **5-Tier Evidence Trust Badges:** Distinguishes `ยืนยันทางการ`, `พรีปรินต์ ArXiv · ยังไม่ผ่าน Peer Review`, `รายงานจากสื่อหลายสำนัก` / `สื่อเทคโนโลยี`, `สื่อรายงาน · รอยืนยัน`, and `Rumor Radar · ยังไม่ยืนยันทางการ`.
 - **Full URL & Browser History Routing (`URL Query > localStorage > Default`):** Syncs `mode`, `date`, `week`, `cycle`, `tab`, `company`, `sort`, `q`, `scope`, `saved`, and `news=<slug>` with Back/Forward, Refresh persistence, shareable links, and invalid `?news=` alerts.
 - **Multi-Word AND Global Archive Search:** Normalizes whitespace, searches across the entire archive by default with an inline `[ทั้งคลัง | ฉบับนี้]` toggle right beside the input.

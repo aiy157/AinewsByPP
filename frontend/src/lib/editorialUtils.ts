@@ -586,7 +586,7 @@ export function parseUrlState(search: string, defaultViewMode: ViewMode): UrlVie
   // Strict precedence: explicit URL params (?mode=, ?date=, ?week=, ?cycle=) override localStorage
   const rawMode = params.get('mode');
   let viewMode: ViewMode;
-  if (rawMode === 'daily' || rawMode === 'weekly') {
+  if (rawMode === 'daily' || rawMode === 'weekly' || rawMode === 'all') {
     viewMode = rawMode;
   } else if (day) {
     viewMode = 'daily';
@@ -641,19 +641,18 @@ export function buildUrlFromState(
   if (state.saved) {
     params.set('saved', '1');
   } else {
-    if (state.viewMode !== 'daily') {
-      params.set('mode', state.viewMode);
-    }
-    if (state.viewMode === 'daily' && state.day && state.day !== latestDay) {
-      params.set('date', state.day);
-    }
-    if (state.viewMode === 'weekly') {
+    if (state.viewMode === 'all') {
+      params.set('mode', 'all');
+    } else if (state.viewMode === 'weekly') {
+      params.set('mode', 'weekly');
       if (state.week && state.week !== latestWeek) {
         params.set('week', state.week);
       }
       if (state.cycle !== 'all') {
         params.set('cycle', state.cycle);
       }
+    } else if (state.day && state.day !== latestDay) {
+      params.set('date', state.day);
     }
   }
 

@@ -254,4 +254,43 @@ assert.ok(js2Terms.includes('cuda-graph'), 'Glossary must match CUDA Graph');
 assert.ok(js2Terms.includes('pauroc'), 'Glossary must match pAUROC@20');
 assert.ok(js2Terms.includes('indirect-prompt-injection'), 'Glossary must match Indirect Prompt Injection');
 
-console.log('ALL FRONTEND QA REGRESSION TESTS PASSED (7/7 suites, Qa_test01–Qa_test06 invariants)!');
+// 8. All News Archive view mode (?mode=all) + URL precedence + progressive load-more pagination
+assert.equal(utils.parseUrlState('?mode=all', 'daily').viewMode, 'all');
+assert.equal(utils.parseUrlState('?date=2026-12-25', 'all').viewMode, 'daily');
+assert.equal(utils.parseUrlState('?week=2026-W52', 'all').viewMode, 'weekly');
+
+const prevWindow = globalThis.window;
+globalThis.window = { location: { pathname: '/' } };
+try {
+  const allUrl = utils.buildUrlFromState(
+    {
+      viewMode: 'all',
+      day: '2026-12-20',
+      week: '2026-W51',
+      cycle: 'weekend',
+      sortOrder: 'latest',
+      searchScope: 'period',
+      tab: 'overview',
+      company: 'ALL',
+      q: '',
+      saved: false,
+      newsSlug: null,
+    },
+    '2026-12-26',
+    '2026-W52'
+  );
+  assert.equal(allUrl, '/?mode=all');
+} finally {
+  if (prevWindow === undefined) {
+    delete globalThis.window;
+  } else {
+    globalThis.window = prevWindow;
+  }
+}
+
+const typesSrc = readSrc('types/news.ts');
+assert.ok(typesSrc.includes("'daily' | 'weekly' | 'all'"), "ViewMode must include 'all'");
+assert.ok(filterSrc.includes("{ id: 'all', label: 'ทั้งหมด' }"), 'FilterBar must expose All News mode option');
+assert.ok(appSrc.includes('แสดงข่าวเพิ่มเติม (+30 ข่าว)'), 'App must paginate All News mode with load-more button');
+
+console.log('ALL FRONTEND QA REGRESSION TESTS PASSED (8/8 suites, Qa_test01–Qa_test06 + All Archive invariants)!');

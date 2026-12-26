@@ -73,7 +73,9 @@ export const App: React.FC = () => {
   const initialUrlState = useMemo(() => {
     const savedMode = safeGetStorage('ainews_view_mode');
     const fallbackMode: ViewMode =
-      savedMode === 'weekly' || savedMode === 'daily' ? savedMode : 'daily';
+      savedMode === 'weekly' || savedMode === 'daily' || savedMode === 'all'
+        ? savedMode
+        : 'daily';
     return parseUrlState(window.location.search, fallbackMode);
   }, []);
 
@@ -210,6 +212,8 @@ export const App: React.FC = () => {
     initialUrlState.searchScope
   );
   const [activeTab, setActiveTab] = useState<PageTabId>(initialUrlState.tab);
+  const [visibleLimit, setVisibleLimit] = useState<number>(30);
+  const [visibleRumorLimit, setVisibleRumorLimit] = useState<number>(15);
 
   const navSourceRef = useRef<'init' | 'push' | 'replace' | 'pop'>('init');
   const loadGenRef = useRef<number>(0);
@@ -217,6 +221,21 @@ export const App: React.FC = () => {
   useEffect(() => {
     safeSetStorage('ainews_view_mode', viewMode);
   }, [viewMode]);
+
+  useEffect(() => {
+    setVisibleLimit(30);
+    setVisibleRumorLimit(15);
+  }, [
+    viewMode,
+    activeTab,
+    selectedCompany,
+    sortOrder,
+    searchQuery,
+    showOnlyBookmarked,
+    selectedDay,
+    selectedWeek,
+    selectedCycle,
+  ]);
 
   const loadData = useCallback(async () => {
     const gen = ++loadGenRef.current;
@@ -574,7 +593,7 @@ export const App: React.FC = () => {
     return allNews.filter((item) => {
       if (showOnlyBookmarked) {
         if (!bookmarkedIds.includes(item.id)) return false;
-      } else if (!isGlobalSearchActive) {
+      } else if (!isGlobalSearchActive && viewMode !== 'all') {
         if (viewMode === 'daily') {
           if (selectedDay && getItemPublishedDay(item) !== selectedDay) {
             return false;
@@ -727,15 +746,47 @@ export const App: React.FC = () => {
   const isViewingLatestEdition =
     !showOnlyBookmarked &&
     !isGlobalSearchActive &&
-    (viewMode === 'daily'
+    (viewMode === 'all'
+      ? true
+      : viewMode === 'daily'
       ? !selectedDay || selectedDay === latestDay
       : !selectedWeek || selectedWeek === latestWeek);
 
   const hasMultipleGlobalDays = availableDays.length > 1;
   const isItemInLatestDay = (item: NewsItem): boolean =>
-    (viewMode === 'weekly' || showOnlyBookmarked || isGlobalSearchActive) &&
+    (viewMode === 'weekly' ||
+      viewMode === 'all' ||
+      showOnlyBookmarked ||
+      isGlobalSearchActive) &&
     hasMultipleGlobalDays &&
     getItemPublishedDay(item) === latestDay;
+
+  const displayedVerifiedItems = useMemo(
+    () =>
+      viewMode === 'all' ? verifiedItems.slice(0, visibleLimit) : verifiedItems,
+    [viewMode, verifiedItems, visibleLimit]
+  );
+
+  const displayedRumorItems = useMemo(
+    () =>
+      viewMode === 'all'
+        ? rumorItems.slice(0, visibleRumorLimit)
+        : rumorItems,
+    [viewMode, rumorItems, visibleRumorLimit]
+  );
+
+  const displayedTabVerifiedItems = useMemo(
+    () =>
+      viewMode === 'all'
+        ? currentTabVerifiedItems.slice(0, visibleLimit)
+        : currentTabVerifiedItems,
+    [viewMode, currentTabVerifiedItems, visibleLimit]
+  );
+
+  const displayedTabRumorItems = useMemo(
+    () => (viewMode === 'all' ? rumorItems.slice(0, visibleLimit) : rumorItems),
+    [viewMode, rumorItems, visibleLimit]
+  );
 
   const leadVerifiedStory = verifiedItems[0] ?? null;
   const leadTrustInfo = useMemo(
@@ -839,7 +890,9 @@ export const App: React.FC = () => {
   }, [latestDay, latestWeek]);
 
   const currentPeriodLabel =
-    viewMode === 'daily'
+    viewMode === 'all'
+      ? 'คลังข่าวทั้งหมด'
+      : viewMode === 'daily'
       ? selectedDay
         ? `ฉบับ ${formatThaiDateCE(selectedDay)}`
         : 'ฉบับรายวัน'
@@ -851,6 +904,8 @@ export const App: React.FC = () => {
     ? `ที่บันทึกไว้ · ${activeBookmarkedCount} ข่าว`
     : isGlobalSearchActive
     ? `ค้นหาทั้งคลัง · พบ ${filteredAndSortedItems.length} ข่าว`
+    : viewMode === 'all'
+    ? `คลังข่าวทั้งหมด · ${allNews.length}${archiveHydrating ? '+' : ''} ข่าว`
     : viewMode === 'daily'
     ? `ฉบับรายวัน · ${selectedDay ? formatThaiDateCE(selectedDay) : '—'}`
     : selectedWeek
@@ -890,6 +945,8 @@ export const App: React.FC = () => {
             ? 'ยอดในรายการที่บันทึกไว้'
             : isSearchActive || selectedCompany !== 'ALL'
             ? 'ยอดตามตัวกรองปัจจุบัน'
+            : viewMode === 'all'
+            ? 'ยอดทั้งคลังข่าว'
             : viewMode === 'daily'
             ? 'ยอดทั้งฉบับรายวัน'
             : 'ยอดทั้งสัปดาห์'
@@ -974,19 +1031,21 @@ export const App: React.FC = () => {
               </span>
             </div>
             <div className="flex items-center gap-2 shrink-0">
-              <button
-                type="button"
-                onClick={() =>
-                  handleSelectSearchScope(
-                    searchScope === 'all' ? 'period' : 'all'
-                  )
-                }
-                className="h-8 px-2.5 rounded border border-rule bg-canvas text-ink-primary font-medium hover:border-rule-strong transition-colors"
-              >
-                {searchScope === 'all'
-                  ? `จำกัดเฉพาะ${currentPeriodLabel}`
-                  : 'ค้นหาทั้งคลังข่าว'}
-              </button>
+              {viewMode !== 'all' && (
+                <button
+                  type="button"
+                  onClick={() =>
+                    handleSelectSearchScope(
+                      searchScope === 'all' ? 'period' : 'all'
+                    )
+                  }
+                  className="h-8 px-2.5 rounded border border-rule bg-canvas text-ink-primary font-medium hover:border-rule-strong transition-colors"
+                >
+                  {searchScope === 'all'
+                    ? `จำกัดเฉพาะ${currentPeriodLabel}`
+                    : 'ค้นหาทั้งคลังข่าว'}
+                </button>
+              )}
               <button
                 type="button"
                 onClick={() => handleSearchChange('')}
@@ -1019,6 +1078,8 @@ export const App: React.FC = () => {
           archiveHydrating={archiveHydrating}
           showOnlyBookmarked={showOnlyBookmarked}
           isGlobalSearchActive={isGlobalSearchActive}
+          totalArchiveCount={allNews.length}
+          totalArchiveDays={availableDays.length}
           viewMode={viewMode}
           onSelectViewMode={handleSelectViewMode}
           availableDays={availableDays}
@@ -1090,7 +1151,9 @@ export const App: React.FC = () => {
                       {leadVerifiedStory && leadTrustInfo && (
                         <section
                           aria-label={
-                            viewMode === 'daily'
+                            viewMode === 'all'
+                              ? 'ข่าวเด่นในคลังทั้งหมด'
+                              : viewMode === 'daily'
                               ? 'ข่าวเด่นประจำวัน'
                               : 'ข่าวเด่นประจำสัปดาห์'
                           }
@@ -1101,6 +1164,10 @@ export const App: React.FC = () => {
                                 ? 'ข่าวเด่นในรายการที่บันทึกไว้'
                                 : isGlobalSearchActive
                                 ? 'ข่าวเด่นจากผลการค้นหา'
+                                : viewMode === 'all'
+                                ? sortOrder === 'importance'
+                                  ? 'ข่าวเด่นสำคัญที่สุดในคลังทั้งหมด'
+                                  : 'ข่าวเด่นล่าสุดในคลังทั้งหมด'
                                 : viewMode === 'daily'
                                 ? 'ข่าวเด่นประจำวัน'
                                 : 'ข่าวเด่นประจำสัปดาห์'}
@@ -1145,7 +1212,7 @@ export const App: React.FC = () => {
 
                       {/* 4 Verified Categories */}
                       {VERIFIED_CATEGORIES.map((cat) => {
-                        const catItems = verifiedItems.filter(
+                        const catItems = displayedVerifiedItems.filter(
                           (i) =>
                             i.category === cat.id &&
                             i.id !== leadVerifiedStory?.id
@@ -1189,6 +1256,23 @@ export const App: React.FC = () => {
                           </section>
                         );
                       })}
+
+                      {viewMode === 'all' &&
+                        displayedVerifiedItems.length < verifiedItems.length && (
+                          <div className="pt-2 flex flex-col items-center gap-2">
+                            <p className="text-xs text-ink-muted tabular-nums">
+                              กำลังแสดง {displayedVerifiedItems.length} จาก{' '}
+                              {verifiedItems.length} ข่าวหลัก
+                            </p>
+                            <button
+                              type="button"
+                              onClick={() => setVisibleLimit((prev) => prev + 30)}
+                              className="inline-flex items-center justify-center min-h-[44px] sm:min-h-0 sm:h-9 px-5 rounded-md border border-rule-strong bg-surface text-xs font-semibold text-ink-primary hover:border-editorial hover:text-editorial transition-colors"
+                            >
+                              แสดงข่าวเพิ่มเติม (+30 ข่าว)
+                            </button>
+                          </div>
+                        )}
 
                       {/* Quiet-Day Continuation Panel: clear path to yesterday's full edition */}
                       {showQuietDayContinuation && previousDayOption && (
@@ -1321,6 +1405,8 @@ export const App: React.FC = () => {
                         <div className="p-5 rounded-lg border border-dashed border-rumor-border/60 bg-rumor-surface/50 text-xs text-ink-muted text-center">
                           {hasActiveFilters
                             ? 'ไม่พบข่าวลือที่ตรงกับตัวกรองที่เลือก'
+                            : viewMode === 'all'
+                            ? 'ยังไม่มีข่าวลือในคลังข่าว'
                             : viewMode === 'daily'
                             ? selectedDay === latestDay
                               ? 'วันนี้ยังไม่มีข่าวลือ'
@@ -1329,7 +1415,7 @@ export const App: React.FC = () => {
                         </div>
                       ) : (
                         <div className="space-y-3.5">
-                          {rumorItems.map((item) => (
+                          {displayedRumorItems.map((item) => (
                             <NewsCard
                               key={item.id}
                               item={item}
@@ -1340,6 +1426,19 @@ export const App: React.FC = () => {
                               fontScale={fontScale}
                             />
                           ))}
+                          {viewMode === 'all' &&
+                            displayedRumorItems.length < rumorItems.length && (
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  setVisibleRumorLimit((prev) => prev + 15)
+                                }
+                                className="w-full min-h-[44px] sm:min-h-0 sm:h-9 px-3 rounded-md border border-dashed border-rumor-border bg-rumor-surface/60 text-xs font-semibold text-rumor hover:bg-rumor-surface transition-colors tabular-nums"
+                              >
+                                แสดงข่าวลือเพิ่ม ({displayedRumorItems.length}/
+                                {rumorItems.length})
+                              </button>
+                            )}
                         </div>
                       )}
                     </aside>
@@ -1390,19 +1489,38 @@ export const App: React.FC = () => {
                     }}
                   />
                 ) : (
-                  <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4 sm:gap-5">
-                    {currentTabVerifiedItems.map((item) => (
-                      <NewsCard
-                        key={item.id}
-                        item={item}
-                        isLatestBatch={isItemInLatestDay(item)}
-                        isBookmarked={bookmarkedIds.includes(item.id)}
-                        onToggleBookmark={handleToggleBookmark}
-                        onOpenReader={handleOpenReader}
-                        fontScale={fontScale}
-                      />
-                    ))}
-                  </div>
+                  <>
+                    <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4 sm:gap-5">
+                      {displayedTabVerifiedItems.map((item) => (
+                        <NewsCard
+                          key={item.id}
+                          item={item}
+                          isLatestBatch={isItemInLatestDay(item)}
+                          isBookmarked={bookmarkedIds.includes(item.id)}
+                          onToggleBookmark={handleToggleBookmark}
+                          onOpenReader={handleOpenReader}
+                          fontScale={fontScale}
+                        />
+                      ))}
+                    </div>
+                    {viewMode === 'all' &&
+                      displayedTabVerifiedItems.length <
+                        currentTabVerifiedItems.length && (
+                        <div className="pt-4 flex flex-col items-center gap-2">
+                          <p className="text-xs text-ink-muted tabular-nums">
+                            กำลังแสดง {displayedTabVerifiedItems.length} จาก{' '}
+                            {currentTabVerifiedItems.length} ข่าว
+                          </p>
+                          <button
+                            type="button"
+                            onClick={() => setVisibleLimit((prev) => prev + 30)}
+                            className="inline-flex items-center justify-center min-h-[44px] sm:min-h-0 sm:h-9 px-5 rounded-md border border-rule-strong bg-surface text-xs font-semibold text-ink-primary hover:border-editorial hover:text-editorial transition-colors"
+                          >
+                            แสดงข่าวเพิ่มเติม (+30 ข่าว)
+                          </button>
+                        </div>
+                      )}
+                  </>
                 )}
               </section>
             )}
@@ -1452,19 +1570,37 @@ export const App: React.FC = () => {
                     }}
                   />
                 ) : (
-                  <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4 sm:gap-5">
-                    {rumorItems.map((item) => (
-                      <NewsCard
-                        key={item.id}
-                        item={item}
-                        isLatestBatch={isItemInLatestDay(item)}
-                        isBookmarked={bookmarkedIds.includes(item.id)}
-                        onToggleBookmark={handleToggleBookmark}
-                        onOpenReader={handleOpenReader}
-                        fontScale={fontScale}
-                      />
-                    ))}
-                  </div>
+                  <>
+                    <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4 sm:gap-5">
+                      {displayedTabRumorItems.map((item) => (
+                        <NewsCard
+                          key={item.id}
+                          item={item}
+                          isLatestBatch={isItemInLatestDay(item)}
+                          isBookmarked={bookmarkedIds.includes(item.id)}
+                          onToggleBookmark={handleToggleBookmark}
+                          onOpenReader={handleOpenReader}
+                          fontScale={fontScale}
+                        />
+                      ))}
+                    </div>
+                    {viewMode === 'all' &&
+                      displayedTabRumorItems.length < rumorItems.length && (
+                        <div className="pt-4 flex flex-col items-center gap-2">
+                          <p className="text-xs text-ink-muted tabular-nums">
+                            กำลังแสดง {displayedTabRumorItems.length} จาก{' '}
+                            {rumorItems.length} ประเด็น
+                          </p>
+                          <button
+                            type="button"
+                            onClick={() => setVisibleLimit((prev) => prev + 30)}
+                            className="inline-flex items-center justify-center min-h-[44px] sm:min-h-0 sm:h-9 px-5 rounded-md border border-dashed border-rumor-border bg-rumor-surface/60 text-xs font-semibold text-rumor hover:bg-rumor-surface transition-colors"
+                          >
+                            แสดงข่าวเพิ่มเติม (+30 ข่าว)
+                          </button>
+                        </div>
+                      )}
+                  </>
                 )}
               </section>
             )}

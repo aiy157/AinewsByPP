@@ -24,6 +24,8 @@ interface FilterBarProps {
   archiveHydrating?: boolean;
   showOnlyBookmarked: boolean;
   isGlobalSearchActive: boolean;
+  totalArchiveCount: number;
+  totalArchiveDays: number;
   viewMode: ViewMode;
   onSelectViewMode: (mode: ViewMode) => void;
   availableDays: DayOption[];
@@ -48,6 +50,7 @@ interface FilterBarProps {
 const VIEW_MODES: Array<{ id: ViewMode; label: string }> = [
   { id: 'daily', label: 'รายวัน' },
   { id: 'weekly', label: 'รายสัปดาห์' },
+  { id: 'all', label: 'ทั้งหมด' },
 ];
 
 const CYCLES: Array<{ id: CycleFilter; label: string; shortLabel: string }> = [
@@ -66,6 +69,8 @@ export const FilterBar: React.FC<FilterBarProps> = ({
   archiveHydrating = false,
   showOnlyBookmarked,
   isGlobalSearchActive,
+  totalArchiveCount,
+  totalArchiveDays,
   viewMode,
   onSelectViewMode,
   availableDays,
@@ -141,13 +146,13 @@ export const FilterBar: React.FC<FilterBarProps> = ({
         {/* Compact Mobile Row 1A: Mode + Period + Mobile Filter Drawer Toggle */}
         {!showOnlyBookmarked && (
           <div className="flex flex-wrap sm:flex-nowrap items-center gap-1.5 sm:gap-2 w-full lg:w-auto">
-            {/* Primary 2-System Mode Switcher: Daily vs Weekly */}
+            {/* Primary 3-Mode Switcher: Daily vs Weekly vs All Archive */}
             <div
               className={`inline-flex min-h-[44px] sm:min-h-0 sm:h-9 p-0 sm:p-0.5 rounded-md bg-subtle border border-rule shrink-0 overflow-hidden transition-opacity ${
-                isGlobalSearchActive ? 'opacity-65' : ''
+                isGlobalSearchActive && viewMode !== 'all' ? 'opacity-65' : ''
               }`}
               role="group"
-              aria-label="เลือกระบบการแสดงข่าว รายวันหรือรายสัปดาห์"
+              aria-label="เลือกระบบการแสดงข่าว รายวัน รายสัปดาห์ หรือทั้งหมด"
             >
               {VIEW_MODES.map((mode) => {
                 const active = viewMode === mode.id;
@@ -157,7 +162,7 @@ export const FilterBar: React.FC<FilterBarProps> = ({
                     type="button"
                     aria-pressed={active}
                     onClick={() => onSelectViewMode(mode.id)}
-                    className={`h-11 sm:h-full px-2.5 sm:px-3 text-xs sm:rounded transition-colors whitespace-nowrap ${
+                    className={`h-11 sm:h-full px-2 sm:px-3 text-xs sm:rounded transition-colors whitespace-nowrap ${
                       active
                         ? 'bg-ink-primary text-canvas font-semibold shadow-sm'
                         : 'text-ink-secondary hover:text-ink-primary font-medium'
@@ -169,10 +174,10 @@ export const FilterBar: React.FC<FilterBarProps> = ({
               })}
             </div>
 
-            {/* Custom Single-Line Period Dropdown (zero native double arrows, zero wrap overflow) */}
+            {/* Custom Single-Line Period Dropdown or Calm Archive Summary Pill */}
             <div
-              className={`flex-1 min-w-[140px] sm:flex-none sm:w-64 lg:w-[272px] shrink-0 transition-opacity ${
-                isGlobalSearchActive ? 'opacity-75' : ''
+              className={`flex-1 min-w-[132px] sm:flex-none sm:w-64 lg:w-[272px] shrink-0 transition-opacity ${
+                isGlobalSearchActive && viewMode !== 'all' ? 'opacity-75' : ''
               }`}
             >
               {loading ? (
@@ -180,6 +185,20 @@ export const FilterBar: React.FC<FilterBarProps> = ({
                   aria-hidden="true"
                   className="w-full h-11 sm:h-9 rounded-md border border-rule bg-subtle animate-pulse"
                 />
+              ) : viewMode === 'all' ? (
+                <div
+                  aria-label="ขอบเขตการแสดงข่าว"
+                  className="w-full h-11 sm:h-9 px-2.5 sm:px-3 rounded-md border border-rule bg-subtle/60 text-xs text-ink-secondary flex items-center justify-between gap-2 min-w-0"
+                >
+                  <span className="font-medium text-ink-primary truncate">
+                    คลังข่าวทั้งหมด
+                  </span>
+                  <span className="text-[11px] text-ink-muted tabular-nums whitespace-nowrap shrink-0">
+                    {archiveHydrating
+                      ? 'กำลังโหลด...'
+                      : `${totalArchiveCount} ข่าว · ${totalArchiveDays} วัน`}
+                  </span>
+                </div>
               ) : viewMode === 'daily' ? (
                 <EditorialSelect
                   value={selectedDay}
@@ -301,8 +320,8 @@ export const FilterBar: React.FC<FilterBarProps> = ({
             )}
           </div>
 
-          {/* Inline Search Scope Switcher directly beside Search box */}
-          {hasSearchText && !showOnlyBookmarked && (
+          {/* Inline Search Scope Switcher directly beside Search box (hidden in All Archive mode) */}
+          {hasSearchText && !showOnlyBookmarked && viewMode !== 'all' && (
             <div
               className="inline-flex min-h-[44px] sm:min-h-0 sm:h-9 p-0 sm:p-0.5 rounded-md bg-subtle border border-rule shrink-0 overflow-hidden"
               role="group"
