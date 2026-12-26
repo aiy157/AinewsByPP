@@ -86,6 +86,26 @@ def calculate_estimated_cost_usd(
     return s1_cost + s2_cost
 
 
+def _parse_ict_datetime(value: str, *, end_of_day: bool = False) -> datetime:
+    """
+    Parses a YYYY-MM-DD date or ISO-8601 timestamp in Asia/Bangkok (ICT) and returns UTC.
+    Naive timestamps are treated as ICT.
+    """
+    raw = (value or "").strip()
+    if not raw:
+        raise ValueError("ICT datetime string cannot be empty.")
+
+    if len(raw) == 10 and raw[4] == "-" and raw[7] == "-":
+        time_part = "23:59:59" if end_of_day else "00:00:00"
+        dt = datetime.fromisoformat(f"{raw}T{time_part}").replace(tzinfo=ICT_TZ)
+        return dt.astimezone(UTC_TZ)
+
+    dt = datetime.fromisoformat(raw.replace("Z", "+00:00"))
+    if dt.tzinfo is None:
+        dt = dt.replace(tzinfo=ICT_TZ)
+    return dt.astimezone(UTC_TZ)
+
+
 def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(description="Ainews Daily AI News Data Pipeline")
     parser.add_argument(
@@ -112,6 +132,23 @@ def parse_args() -> argparse.Namespace:
         help="Optional override for lookback hours (default: 28h daily cycle = 24h + 4h overlap buffer).",
     )
     parser.add_argument(
+        "--window-start-ict",
+        type=str,
+        default=None,
+        help="Explicit window start in Asia/Bangkok ICT (YYYY-MM-DD or ISO-8601).",
+    )
+    parser.add_argument(
+        "--window-end-ict",
+        type=str,
+        default=None,
+        help="Explicit window end in Asia/Bangkok ICT (YYYY-MM-DD or ISO-8601).",
+    )
+    parser.add_argument(
+        "--skip-run-audit",
+        action="store_true",
+        help="Skip writing public.pipeline_runs (used during historical backfill).",
+    )
+    parser.add_argument(
         "--skip-og-images",
         action="store_true",
         help="Skip Tier-2 HTTP og:image fallback fetching (only use Tier-1 RSS/Reddit images).",
@@ -125,6 +162,10 @@ def run_pipeline(
     lookback_hours: Optional[int] = None,
     skip_og_images: bool = False,
     provider_arg: str = "auto",
+    window_start_utc_override: Optional[datetime] = None,
+    window_end_utc_override: Optional[datetime] = None,
+    dedup_lookback_days_override: Optional[int] = None,
+    record_run_audit: bool = True,
 ) -> int:
     started_at_utc = datetime.now(UTC_TZ)
     config = load_config(override_provider=provider_arg)
@@ -134,12 +175,35 @@ def run_pipeline(
     override_batch: Optional[BatchType] = (
         None if batch_type_arg == "auto" else batch_type_arg  # type: ignore[assignment]
     )
-    week_id, batch_type, window_start_utc, window_end_utc = resolve_batch_type_and_window(
-        now_utc=started_at_utc,
-        override_batch_type=override_batch,
-        custom_lookback_hours=lookback_hours,
-        default_lookback_hours=config.default_lookback_hours,
+
+    has_explicit_window = (
+        window_start_utc_override is not None or window_end_utc_override is not None
     )
+    if has_explicit_window:
+        if window_start_utc_override is None or window_end_utc_override is None:
+            raise ValueError(
+                "Both window_start_utc_override and window_end_utc_override must be provided together."
+            )
+        w_start = window_start_utc_override.astimezone(UTC_TZ)
+        w_end = window_end_utc_override.astimezone(UTC_TZ)
+        if w_start >= w_end:
+            raise ValueError(
+                f"Invalid explicit window: start ({w_start.isoformat()}) must be before end ({w_end.isoformat()})."
+            )
+        week_id, batch_type, _, _ = resolve_batch_type_and_window(
+            now_utc=w_end,
+            override_batch_type=override_batch,
+            custom_lookback_hours=1,
+        )
+        window_start_utc = w_start
+        window_end_utc = w_end
+    else:
+        week_id, batch_type, window_start_utc, window_end_utc = resolve_batch_type_and_window(
+            now_utc=started_at_utc,
+            override_batch_type=override_batch,
+            custom_lookback_hours=lookback_hours,
+            default_lookback_hours=config.default_lookback_hours,
+        )
 
     logger.info("======================================================================")
     logger.info(
@@ -180,18 +244,23 @@ def run_pipeline(
     dropped_verified_urls = 0
     dropped_rumor_urls = 0
 
+    effective_dedup_days = dedup_lookback_days_override or config.dedup_lookback_days
+    dedup_reference_end_utc = window_end_utc if has_explicit_window else None
+
     if not dry_run:
         db = AinewsSupabaseClient(config.supabase_url, config.supabase_service_role_key)
         dedup_ctx = db.fetch_published_dedup_context(
-            days=config.dedup_lookback_days,
+            days=effective_dedup_days,
             rumor_days=30,
+            reference_end_utc=dedup_reference_end_utc,
         )
     elif config.supabase_url and config.supabase_service_role_key and "your-project-id" not in config.supabase_url:
         try:
             db = AinewsSupabaseClient(config.supabase_url, config.supabase_service_role_key)
             dedup_ctx = db.fetch_published_dedup_context(
-                days=config.dedup_lookback_days,
+                days=effective_dedup_days,
                 rumor_days=30,
+                reference_end_utc=dedup_reference_end_utc,
             )
         except Exception as exc:
             logger.info("[DRY-RUN] Skipping optional DB pre-dedup preview: %s", exc)
@@ -359,25 +428,28 @@ def run_pipeline(
             ai_provider=config.ai_provider,
         )
 
-        db.record_pipeline_run(
-            week_id=week_id,
-            batch_type=batch_type,
-            window_start_utc=window_start_utc,
-            window_end_utc=window_end_utc,
-            raw_items_fetched=total_raw,
-            stage1_clusters_count=stage1_clusters_count,
-            final_news_count=final_news_count,
-            stage1_used_fallback=s1_fallback,
-            stage2_used_fallback=s2_fallback,
-            stage1_input_tokens=s1_in,
-            stage1_output_tokens=s1_out,
-            stage2_input_tokens=s2_in,
-            stage2_output_tokens=s2_out,
-            estimated_cost_usd=est_cost,
-            run_status="completed",
-            started_at=started_at_utc,
-            completed_at=datetime.now(UTC_TZ),
-        )
+        if record_run_audit:
+            db.record_pipeline_run(
+                week_id=week_id,
+                batch_type=batch_type,
+                window_start_utc=window_start_utc,
+                window_end_utc=window_end_utc,
+                raw_items_fetched=total_raw,
+                stage1_clusters_count=stage1_clusters_count,
+                final_news_count=final_news_count,
+                stage1_used_fallback=s1_fallback,
+                stage2_used_fallback=s2_fallback,
+                stage1_input_tokens=s1_in,
+                stage1_output_tokens=s1_out,
+                stage2_input_tokens=s2_in,
+                stage2_output_tokens=s2_out,
+                estimated_cost_usd=est_cost,
+                run_status="completed",
+                started_at=started_at_utc,
+                completed_at=datetime.now(UTC_TZ),
+            )
+        else:
+            logger.info("Skipping pipeline_runs audit write (--skip-run-audit / backfill mode).")
 
         logger.info(
             "PIPELINE COMPLETED SUCCESSFULLY | saved=%d briefs | graduated_rumors_removed=%d | est_cost=$%.4f",
@@ -399,36 +471,53 @@ def run_pipeline(
             stage2_model=config.stage2_model,
             ai_provider=config.ai_provider,
         )
-        db.record_pipeline_run(
-            week_id=week_id,
-            batch_type=batch_type,
-            window_start_utc=window_start_utc,
-            window_end_utc=window_end_utc,
-            raw_items_fetched=total_raw,
-            stage1_clusters_count=stage1_clusters_count,
-            final_news_count=final_news_count,
-            stage1_used_fallback=s1_fallback,
-            stage2_used_fallback=s2_fallback,
-            stage1_input_tokens=s1_in,
-            stage1_output_tokens=s1_out,
-            stage2_input_tokens=s2_in,
-            stage2_output_tokens=s2_out,
-            estimated_cost_usd=est_cost,
-            run_status="failed",
-            started_at=started_at_utc,
-            completed_at=datetime.now(UTC_TZ),
-            error_message=f"{type(exc).__name__}: pipeline run failed (inspect private CI logs)",
-        )
+        if record_run_audit:
+            db.record_pipeline_run(
+                week_id=week_id,
+                batch_type=batch_type,
+                window_start_utc=window_start_utc,
+                window_end_utc=window_end_utc,
+                raw_items_fetched=total_raw,
+                stage1_clusters_count=stage1_clusters_count,
+                final_news_count=final_news_count,
+                stage1_used_fallback=s1_fallback,
+                stage2_used_fallback=s2_fallback,
+                stage1_input_tokens=s1_in,
+                stage1_output_tokens=s1_out,
+                stage2_input_tokens=s2_in,
+                stage2_output_tokens=s2_out,
+                estimated_cost_usd=est_cost,
+                run_status="failed",
+                started_at=started_at_utc,
+                completed_at=datetime.now(UTC_TZ),
+                error_message=f"{type(exc).__name__}: pipeline run failed (inspect private CI logs)",
+            )
         return 1
 
 
 if __name__ == "__main__":
     args = parse_args()
+    ws_utc: Optional[datetime] = None
+    we_utc: Optional[datetime] = None
+    if args.window_start_ict or args.window_end_ict:
+        if not args.window_start_ict:
+            raise SystemExit(
+                "Error: --window-start-ict is required when --window-end-ict is specified."
+            )
+        ws_utc = _parse_ict_datetime(args.window_start_ict, end_of_day=False)
+        we_utc = (
+            _parse_ict_datetime(args.window_end_ict, end_of_day=True)
+            if args.window_end_ict
+            else datetime.now(UTC_TZ)
+        )
     exit_code = run_pipeline(
         dry_run=args.dry_run,
         batch_type_arg=args.batch_type,
         lookback_hours=args.lookback_hours,
         skip_og_images=args.skip_og_images,
         provider_arg=args.provider,
+        window_start_utc_override=ws_utc,
+        window_end_utc_override=we_utc,
+        record_run_audit=not args.skip_run_audit,
     )
     sys.exit(exit_code)

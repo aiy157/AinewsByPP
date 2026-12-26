@@ -37,7 +37,8 @@ Frontend React SPA (Vercel Auto-Deploy จาก branch main, Root Directory = f
 ### 2.1 Backend Pipeline (`pipeline/`)
 | ไฟล์ | หน้าที่หลัก |
 | :--- | :--- |
-| `pipeline/main.py` | Orchestrator หลัก รองรับ `--dry-run`, `--provider`, `--batch-type`, `--lookback-hours`, `--skip-og-images` |
+| `pipeline/main.py` | Orchestrator หลัก รองรับ `--dry-run`, `--provider`, `--batch-type`, `--lookback-hours`, `--window-start-ict`/`--window-end-ict`, `--skip-run-audit`, `--skip-og-images` |
+| `pipeline/backfill_days.py` | สคริปต์รันย้อนหลังแบบเรียงวันตามปฏิทิน `Asia/Bangkok` (`--start-date`, `--end-date`, `--dry-run`) คง `published_at`/`week_id`/`batch_type` จริงและไม่เขียนทับ `pipeline_runs` |
 | `pipeline/config.py` | โหลด `.env` / GitHub Vars, สลับ `AI_PROVIDER` (`openai_compat` \| `anthropic`), คำนวณกรอบเวลาย้อนหลัง 28 ชม. ตาม `Asia/Bangkok` |
 | `pipeline/sources.py` | รายชื่อ 15 RSS Feeds, `is_official`, `priority_weight`, `allowed_link_domains` |
 | `pipeline/schemas.py` | Pydantic Contracts (`RawScrapedItem`, `Stage1BatchOutput`, `Stage2EditorialOutput`) + `derive_ict_week_and_cycle()` สำหรับคำนวณ `week_id`/`batch_type` รายชิ้นตามเวลาไทย |
@@ -168,6 +169,10 @@ npm run preview   # พรีวิว production build ที่ http://localho
 
 # รัน Production เต็มระบบ
 .venv\Scripts\python -m pipeline.main
+
+# รันย้อนหลังแยกวันตามเวลาไทย (พรีวิวฟรี $0 ก่อนด้วย --dry-run)
+.venv\Scripts\python -m pipeline.backfill_days --start-date 2026-12-15 --end-date 2026-12-25 --dry-run
+.venv\Scripts\python -m pipeline.backfill_days --start-date 2026-12-15 --end-date 2026-12-25
 ```
 
 ---

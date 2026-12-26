@@ -135,7 +135,7 @@
 | **Frontend Core** | `frontend/src/App.tsx`, `frontend/src/lib/editorialUtils.ts`, `frontend/src/lib/researchGlossary.ts`, `frontend/src/lib/supabase.ts`, `frontend/src/lib/urlSafety.ts`, `frontend/src/types/news.ts` |
 | **Frontend UI** | `frontend/src/components/Header.tsx`, `TabNavigation.tsx`, `FilterBar.tsx`, `EditorialSelect.tsx`, `NewsCard.tsx`, `ReaderModal.tsx`, `FooterInfoModal.tsx`, `BroadsheetSkeleton.tsx`, `RichThaiText.tsx`, `ErrorBoundary.tsx` |
 | **Frontend Security & Tests** | `frontend/vercel.json`, `frontend/public/_headers`, `frontend/scripts/qa-regression.mjs` (`npm test`) |
-| **Backend Pipeline** | `pipeline/main.py`, `config.py`, `sources.py`, `schemas.py`, `prompts.py` |
+| **Backend Pipeline** | `pipeline/main.py`, `backfill_days.py`, `config.py`, `sources.py`, `schemas.py`, `prompts.py` |
 | **Ingestion & Safety** | `pipeline/ingestion/http_safety.py`, `rss_fetcher.py`, `community_rumor_fetcher.py`, `reddit_fetcher.py`, `image_extractor.py`, `deduplicator.py` |
 | **AI & Database** | `pipeline/ai_processor/batch_client.py`, `openai_compat_client.py`, `list_models.py`, `stage1_haiku.py`, `stage2_opus.py`, `pipeline/db/supabase_client.py`, `backfill_rumor_sources.py`, `check_connection.py` |
 | **Database & CI/CD** | `supabase/schema.sql`, `supabase/security_hardening.sql`, `.github/workflows/daily_news_pipeline.yml`, `.env.example` |
@@ -173,4 +173,5 @@ cd ..
 .venv\Scripts\python -m pipeline.ai_processor.list_models
 .venv\Scripts\python -m pipeline.db.check_connection
 .venv\Scripts\python -m pipeline.main --dry-run
+.venv\Scripts\python -m pipeline.backfill_days --start-date 2026-12-15 --end-date 2026-12-25 --dry-run
 ```

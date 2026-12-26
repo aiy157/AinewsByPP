@@ -71,7 +71,8 @@ Ainews/
 │   ├── schemas.py                     # Pydantic contracts + per-item ICT week/cycle derivation
 │   ├── sources.py                     # Curated 15 RSS feeds & allowed_link_domains registry
 │   ├── prompts.py                     # Cacheable v2.4.2 prompts, XML sandboxing, plain-Thai research takeaways & Gates 1–2
-│   ├── main.py                        # Pipeline orchestrator (--dry-run, --provider, --batch-type, --lookback-hours)
+│   ├── main.py                        # Pipeline orchestrator (--dry-run, --provider, --batch-type, --lookback-hours, --window-start-ict/--window-end-ict, --skip-run-audit)
+│   ├── backfill_days.py               # Chronological ICT day-by-day historical backfill runner (--start-date, --end-date, --dry-run)
 │   ├── requirements.txt
 │   ├── ingestion/
 │   │   ├── http_safety.py             # SSRF DNS/IP/redirect guard, 5MB stream cap & domain allowlist
@@ -150,6 +151,10 @@ python -m venv .venv
 
 # 3) Run full production Two-Stage AI pipeline
 .venv\Scripts\python -m pipeline.main
+
+# 4) Backfill missing ICT calendar days chronologically (preview first with --dry-run)
+.venv\Scripts\python -m pipeline.backfill_days --start-date 2026-12-15 --end-date 2026-12-25 --dry-run
+.venv\Scripts\python -m pipeline.backfill_days --start-date 2026-12-15 --end-date 2026-12-25
 ```
 
 ### 4. Frontend Dashboard & Regression Tests

@@ -152,7 +152,7 @@ def load_config(override_provider: Optional[str] = None) -> PipelineConfig:
         stage2_thinking_budget=int(os.getenv("STAGE2_THINKING_BUDGET", "4000")),
         openai_compat_base_url=openai_compat_base_url,
         openai_compat_api_key=openai_compat_api_key,
-        openai_compat_max_tokens=int(os.getenv("OPENAI_COMPAT_MAX_TOKENS", "32768")),
+        openai_compat_max_tokens=int(os.getenv("OPENAI_COMPAT_MAX_TOKENS", "48000")),
         openai_compat_request_timeout_seconds=int(
             os.getenv("OPENAI_COMPAT_REQUEST_TIMEOUT_SECONDS", "600")
         ),

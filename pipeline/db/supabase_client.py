@@ -46,6 +46,7 @@ class AinewsSupabaseClient:
         rumor_days: int = 30,
         limit: int = 120,
         rumor_limit: int = 60,
+        reference_end_utc: Optional[datetime] = None,
     ) -> PublishedDedupContext:
         """
         Fetches recently published items for daily anti-duplication & official rumor graduation:
@@ -55,15 +56,35 @@ class AinewsSupabaseClient:
              still automatically graduate & remove the stale rumor.
         Keeps verified_urls and rumor_urls separate so a prior rumor NEVER blocks a later
         verified/official announcement from entering the pipeline.
+        When `reference_end_utc` is supplied (historical day-by-day backfill), future rows
+        after `reference_end_utc` still populate URL dedup sets (blocking duplicates against
+        already-published newer days) while being excluded from `topics` so Stage 2 never sees
+        future headlines or graduates/deletes a future rumor.
         """
         ctx = PublishedDedupContext()
-        verified_cutoff_iso = (datetime.now(timezone.utc) - timedelta(days=days)).isoformat()
-        rumor_cutoff_iso = (datetime.now(timezone.utc) - timedelta(days=max(days, rumor_days))).isoformat()
+        anchor_utc = (reference_end_utc or datetime.now(timezone.utc)).astimezone(timezone.utc)
+        verified_cutoff_iso = (anchor_utc - timedelta(days=days)).isoformat()
+        verified_topic_cutoff_utc = anchor_utc - timedelta(days=min(days, 7))
+        rumor_cutoff_iso = (anchor_utc - timedelta(days=max(days, rumor_days))).isoformat()
+        effective_limit = max(limit, 400) if reference_end_utc is not None else limit
+        effective_rumor_limit = max(rumor_limit, 150) if reference_end_utc is not None else rumor_limit
         select_cols = (
             "id, week_id, batch_type, cluster_slug, status, company_tags, "
             "title_th, tldr_th, source_urls, published_at"
         )
         seen_ids: Set[str] = set()
+
+        def _parse_row_published_utc(published_at_val: Any) -> Optional[datetime]:
+            raw = str(published_at_val or "").strip()
+            if not raw:
+                return None
+            try:
+                dt = datetime.fromisoformat(raw.replace("Z", "+00:00"))
+                if dt.tzinfo is None:
+                    dt = dt.replace(tzinfo=timezone.utc)
+                return dt.astimezone(timezone.utc)
+            except Exception:
+                return None
 
         def _ingest_rows(rows: List[Dict[str, Any]]) -> None:
             for row in rows:
@@ -84,6 +105,18 @@ class AinewsSupabaseClient:
                             ctx.verified_urls.add(canon)
                         else:
                             ctx.rumor_urls.add(canon)
+
+                row_dt_utc = _parse_row_published_utc(row.get("published_at"))
+                if reference_end_utc is not None and (
+                    row_dt_utc is None or row_dt_utc > anchor_utc
+                ):
+                    continue
+                if (
+                    row_status == "verified"
+                    and row_dt_utc is not None
+                    and row_dt_utc < verified_topic_cutoff_utc
+                ):
+                    continue
 
                 ctx.topics.append(
                     {
@@ -106,7 +139,7 @@ class AinewsSupabaseClient:
                 .eq("status", "verified")
                 .gte("published_at", verified_cutoff_iso)
                 .order("published_at", desc=True)
-                .limit(limit)
+                .limit(effective_limit)
                 .execute()
             )
             _ingest_rows(v_resp.data or [])
@@ -117,7 +150,7 @@ class AinewsSupabaseClient:
                 .eq("status", "rumor")
                 .gte("published_at", rumor_cutoff_iso)
                 .order("published_at", desc=True)
-                .limit(rumor_limit)
+                .limit(effective_rumor_limit)
                 .execute()
             )
             _ingest_rows(r_resp.data or [])
