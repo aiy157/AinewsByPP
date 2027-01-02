@@ -13,7 +13,13 @@ from typing import Any, Dict, List, Optional, Set, Tuple
 from supabase import Client, create_client
 
 from pipeline.ingestion.deduplicator import canonicalize_url
-from pipeline.schemas import BatchType, Stage2NewsItem, to_supabase_row
+from pipeline.schemas import (
+    BatchType,
+    Stage2NewsItem,
+    TokenCampaignItem,
+    to_supabase_campaign_row,
+    to_supabase_row,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -348,3 +354,78 @@ class AinewsSupabaseClient:
             )
         except Exception as exc:
             logger.error("Failed recording pipeline_runs metadata: %s", exc)
+
+    def fetch_existing_campaign_context(
+        self,
+        days: int = 60,
+        limit: int = 200,
+    ) -> Tuple[Set[str], Set[str]]:
+        """
+        Loads already-stored canonical source URLs and campaign_slugs from
+        `public.token_campaigns` to prevent duplicate campaign extraction.
+        Fails gracefully if the table has not been created yet.
+        """
+        seen_urls: Set[str] = set()
+        seen_slugs: Set[str] = set()
+        cutoff_iso = (datetime.now(timezone.utc) - timedelta(days=days)).isoformat()
+        try:
+            resp = (
+                self.client.table("token_campaigns")
+                .select("campaign_slug, source_urls")
+                .gte("published_at", cutoff_iso)
+                .order("published_at", desc=True)
+                .limit(limit)
+                .execute()
+            )
+            for row in resp.data or []:
+                slug = str(row.get("campaign_slug") or "").strip()
+                if slug:
+                    seen_slugs.add(slug)
+                for src in row.get("source_urls") or []:
+                    raw_url = src.get("url") if isinstance(src, dict) else None
+                    if raw_url:
+                        seen_urls.add(canonicalize_url(str(raw_url)))
+            logger.info(
+                "Loaded campaign dedup context: %d slug(s), %d URL(s).",
+                len(seen_slugs),
+                len(seen_urls),
+            )
+        except Exception as exc:
+            logger.warning(
+                "Could not query public.token_campaigns (run supabase/campaigns_schema.sql if missing): %s",
+                exc,
+            )
+        return seen_urls, seen_slugs
+
+    def upsert_token_campaigns(self, items: List[TokenCampaignItem]) -> int:
+        """Idempotently upserts extracted token reset & campaign rows into public.token_campaigns."""
+        if not items:
+            return 0
+        payload: List[Dict[str, Any]] = []
+        seen_slugs: Set[str] = set()
+        for item in items:
+            row = to_supabase_campaign_row(item)
+            slug = row["campaign_slug"]
+            if slug in seen_slugs:
+                continue
+            seen_slugs.add(slug)
+            payload.append(row)
+
+        if not payload:
+            return 0
+
+        try:
+            resp = (
+                self.client.table("token_campaigns")
+                .upsert(payload, on_conflict="campaign_slug")
+                .execute()
+            )
+            saved = len(resp.data or [])
+            logger.info("Upserted %d campaign/reset item(s) into public.token_campaigns.", saved)
+            return saved
+        except Exception as exc:
+            logger.warning(
+                "Failed upserting public.token_campaigns (run supabase/campaigns_schema.sql in Supabase SQL Editor): %s",
+                exc,
+            )
+            return 0

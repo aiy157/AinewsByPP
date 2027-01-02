@@ -413,3 +413,135 @@ def to_supabase_row(week_id: str, batch_type: BatchType, item: Stage2NewsItem) -
         "cluster_slug": item.cluster_slug,
         "published_at": item.published_at,
     }
+
+
+# ==============================================================================
+# 7. Token Quota Resets & AI Campaigns Schema (`public.token_campaigns`)
+# ==============================================================================
+
+CampaignEventType = Literal["token_reset", "campaign", "both"]
+
+
+class RawCampaignSignal(BaseModel):
+    raw_id: str = Field(..., description="SHA-256 hash of canonical URL")
+    source_name: str = Field(..., description="Publisher or feed name")
+    is_official_source: bool = Field(default=False)
+    title: str = Field(..., min_length=1)
+    url: str = Field(..., min_length=8)
+    published_at_utc: str
+    published_at_ict: str
+    raw_content: str = Field(default="")
+
+
+def _clean_optional_text(value: Any) -> Optional[str]:
+    if value is None:
+        return None
+    cleaned = str(value).strip()
+    if not cleaned or cleaned.lower() in ("null", "none", "n/a", "-"):
+        return None
+    return cleaned
+
+
+def _clean_optional_iso(value: Any) -> Optional[str]:
+    cleaned = _clean_optional_text(value)
+    if not cleaned:
+        return None
+    try:
+        dt = datetime.fromisoformat(cleaned.replace("Z", "+00:00"))
+        if dt.tzinfo is None:
+            dt = dt.replace(tzinfo=_ICT_TZ)
+        return dt.isoformat()
+    except Exception:
+        return None
+
+
+class TokenCampaignItem(BaseModel):
+    campaign_slug: str = Field(
+        ...,
+        pattern=r"^[a-z0-9]+(?:-[a-z0-9]+)*$",
+        description="Unique kebab-case identifier for idempotent upsert",
+    )
+    event_type: CampaignEventType = Field(
+        ...,
+        description="'token_reset', 'campaign', or 'both'",
+    )
+    provider: str = Field(
+        ...,
+        min_length=1,
+        max_length=60,
+        description="AI provider name e.g. 'Anthropic', 'OpenAI', 'Google', 'Cursor', 'GitHub Copilot'",
+    )
+    affected_plans: str = Field(
+        default="ผู้ใช้ทั่วไป",
+        min_length=1,
+        max_length=120,
+        description="Concise Thai/English plan scope e.g. 'Pro / Max / Team'",
+    )
+    title_th: str = Field(..., min_length=5, max_length=320)
+    summary_th: str = Field(..., min_length=10, max_length=1200)
+    benefit_highlight: str = Field(..., min_length=2, max_length=160)
+    conditions_th: Optional[str] = Field(default=None, max_length=800)
+    thai_time_summary: str = Field(
+        ...,
+        min_length=4,
+        max_length=400,
+        description="Thailand time (Asia/Bangkok ICT UTC+7) summary in Common Era",
+    )
+    starts_at: Optional[str] = None
+    ends_at: Optional[str] = None
+    reset_at: Optional[str] = None
+    is_official: bool = Field(default=False)
+    source_urls: List[SourceUrlItem] = Field(..., min_length=1)
+    published_at: str = Field(..., description="ISO-8601 publication timestamp")
+
+    @field_validator("campaign_slug", mode="before")
+    @classmethod
+    def sanitize_campaign_slug(cls, v: Any) -> str:
+        return _normalize_slug(v)
+
+    @field_validator("conditions_th", mode="before")
+    @classmethod
+    def sanitize_conditions(cls, v: Any) -> Optional[str]:
+        return _clean_optional_text(v)
+
+    @field_validator("starts_at", "ends_at", "reset_at", mode="before")
+    @classmethod
+    def sanitize_optional_timestamps(cls, v: Any) -> Optional[str]:
+        return _clean_optional_iso(v)
+
+    @field_validator("affected_plans", mode="before")
+    @classmethod
+    def sanitize_plans(cls, v: Any) -> str:
+        cleaned = _clean_optional_text(v)
+        return cleaned[:120] if cleaned else "ผู้ใช้ทั่วไป"
+
+    @field_validator("provider", mode="before")
+    @classmethod
+    def sanitize_provider(cls, v: Any) -> str:
+        cleaned = _clean_optional_text(v)
+        return cleaned[:60] if cleaned else "Other"
+
+
+class CampaignExtractionOutput(BaseModel):
+    campaigns: List[TokenCampaignItem] = Field(default_factory=list)
+
+
+def to_supabase_campaign_row(item: TokenCampaignItem) -> Dict[str, Any]:
+    """Converts a validated TokenCampaignItem into a dict matching public.token_campaigns."""
+    return {
+        "campaign_slug": item.campaign_slug,
+        "event_type": item.event_type,
+        "provider": item.provider.strip(),
+        "affected_plans": item.affected_plans.strip(),
+        "title_th": item.title_th.strip(),
+        "summary_th": item.summary_th.strip(),
+        "benefit_highlight": item.benefit_highlight.strip(),
+        "conditions_th": item.conditions_th.strip() if item.conditions_th else None,
+        "thai_time_summary": item.thai_time_summary.strip(),
+        "starts_at": item.starts_at,
+        "ends_at": item.ends_at,
+        "reset_at": item.reset_at,
+        "is_official": item.is_official,
+        "source_urls": [s.model_dump() for s in item.source_urls],
+        "published_at": item.published_at,
+    }

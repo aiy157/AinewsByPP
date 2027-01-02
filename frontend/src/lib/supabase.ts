@@ -1,5 +1,10 @@
 import { createClient, SupabaseClient } from '@supabase/supabase-js';
-import { NewsItem, VerifiedCategory } from '../types/news';
+import {
+  CampaignEventType,
+  NewsItem,
+  TokenCampaignItem,
+  VerifiedCategory,
+} from '../types/news';
 import { MOCK_NEWS_ITEMS } from '../data/mockNews';
 
 const PLACEHOLDER_MARKERS = [
@@ -240,5 +245,129 @@ export async function fetchRemainingArchiveItems(
     return collected;
   } catch {
     return [];
+  }
+}
+
+export interface FetchCampaignsResult {
+  items: TokenCampaignItem[];
+  source: 'supabase' | 'empty';
+  tableMissing?: boolean;
+}
+
+const VALID_CAMPAIGN_TYPES = new Set<CampaignEventType>([
+  'token_reset',
+  'campaign',
+  'both',
+]);
+
+const CAMPAIGN_SELECT_COLUMNS =
+  'id,campaign_slug,event_type,provider,affected_plans,title_th,summary_th,benefit_highlight,conditions_th,thai_time_summary,starts_at,ends_at,reset_at,is_official,source_urls,published_at,created_at,updated_at';
+
+function normalizeCampaignRow(
+  raw: Record<string, unknown>
+): TokenCampaignItem | null {
+  const id = typeof raw.id === 'string' && raw.id.trim() ? raw.id : null;
+  const slug =
+    typeof raw.campaign_slug === 'string' && raw.campaign_slug.trim()
+      ? raw.campaign_slug.trim()
+      : null;
+  const titleTh =
+    typeof raw.title_th === 'string' && raw.title_th.trim()
+      ? raw.title_th.trim()
+      : null;
+  if (!id || !slug || !titleTh) return null;
+
+  const rawType = typeof raw.event_type === 'string' ? raw.event_type : 'campaign';
+  const eventType: CampaignEventType = VALID_CAMPAIGN_TYPES.has(
+    rawType as CampaignEventType
+  )
+    ? (rawType as CampaignEventType)
+    : 'campaign';
+
+  return {
+    id,
+    campaign_slug: slug,
+    event_type: eventType,
+    provider:
+      typeof raw.provider === 'string' && raw.provider.trim()
+        ? raw.provider.trim()
+        : 'Other',
+    affected_plans:
+      typeof raw.affected_plans === 'string' && raw.affected_plans.trim()
+        ? raw.affected_plans.trim()
+        : 'ผู้ใช้ทั่วไป',
+    title_th: titleTh,
+    summary_th: typeof raw.summary_th === 'string' ? raw.summary_th : '',
+    benefit_highlight:
+      typeof raw.benefit_highlight === 'string' ? raw.benefit_highlight : '',
+    conditions_th:
+      typeof raw.conditions_th === 'string' && raw.conditions_th.trim()
+        ? raw.conditions_th.trim()
+        : null,
+    thai_time_summary:
+      typeof raw.thai_time_summary === 'string' && raw.thai_time_summary.trim()
+        ? raw.thai_time_summary.trim()
+        : 'ยังไม่ระบุเวลาชัดเจน',
+    starts_at:
+      typeof raw.starts_at === 'string' && raw.starts_at.trim()
+        ? raw.starts_at
+        : null,
+    ends_at:
+      typeof raw.ends_at === 'string' && raw.ends_at.trim()
+        ? raw.ends_at
+        : null,
+    reset_at:
+      typeof raw.reset_at === 'string' && raw.reset_at.trim()
+        ? raw.reset_at
+        : null,
+    is_official: Boolean(raw.is_official),
+    source_urls: Array.isArray(raw.source_urls)
+      ? (raw.source_urls as TokenCampaignItem['source_urls'])
+      : [],
+    published_at:
+      typeof raw.published_at === 'string' && raw.published_at.trim()
+        ? raw.published_at
+        : new Date().toISOString(),
+    created_at: typeof raw.created_at === 'string' ? raw.created_at : undefined,
+    updated_at: typeof raw.updated_at === 'string' ? raw.updated_at : undefined,
+  };
+}
+
+/**
+ * Fetches AI token quota resets & promotional campaigns from `public.token_campaigns`.
+ * Handles missing-table setups cleanly so the dashboard never crashes before SQL migration.
+ */
+export async function fetchTokenCampaigns(): Promise<FetchCampaignsResult> {
+  if (!supabase) {
+    return { items: [], source: 'empty' };
+  }
+
+  try {
+    const { data, error } = await supabase
+      .from('token_campaigns')
+      .select(CAMPAIGN_SELECT_COLUMNS)
+      .order('published_at', { ascending: false })
+      .limit(100);
+
+    if (error) {
+      const code = String((error as { code?: string }).code ?? '');
+      const msg = String(error.message ?? '').toLowerCase();
+      if (
+        code === '42P01' ||
+        code === 'PGRST205' ||
+        msg.includes('token_campaigns')
+      ) {
+        return { items: [], source: 'empty', tableMissing: true };
+      }
+      return { items: [], source: 'empty' };
+    }
+
+    const items = (data ?? [])
+      .map((row) => normalizeCampaignRow(row as Record<string, unknown>))
+      .filter((item): item is TokenCampaignItem => item !== null);
+
+    return { items, source: 'supabase' };
+  } catch {
+    return { items: [], source: 'empty' };
   }
 }

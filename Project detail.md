@@ -39,6 +39,9 @@ Frontend React SPA (Vercel Auto-Deploy จาก branch main, Root Directory = f
 | :--- | :--- |
 | `pipeline/main.py` | Orchestrator หลัก รองรับ `--dry-run`, `--provider`, `--batch-type`, `--lookback-hours`, `--window-start-ict`/`--window-end-ict`, `--skip-run-audit`, `--skip-og-images` |
 | `pipeline/backfill_days.py` | สคริปต์รันย้อนหลังแบบเรียงวันตามปฏิทิน `Asia/Bangkok` (`--start-date`, `--end-date`, `--dry-run`) คง `published_at`/`week_id`/`batch_type` จริงและไม่เขียนทับ `pipeline_runs` |
+| `pipeline/sync_campaigns.py` | CLI ดึง/สกัด/อัปเดตแคมเปญ & รีเซ็ต Token ลง `public.token_campaigns` (`--lookback-days`, `--dry-run`) |
+| `pipeline/ingestion/campaign_fetcher.py` | ดึงสัญญาณฟรี \$0 จาก Google News RSS (2 queries), TestingCatalog, GitHub Copilot Changelog, HN Algolia และ cross-feed จาก Pipeline หลัก (กรองบทความ SEO/how-to ออก) |
+| `pipeline/ai_processor/campaign_extractor.py` | สกัดแคมเปญ & การรีเซ็ตโควตาเป็นภาษาไทยพร้อมแปลงเวลาเป็น `Asia/Bangkok` (ICT UTC+7) และ whitelist URL |
 | `pipeline/config.py` | โหลด `.env` / GitHub Vars, สลับ `AI_PROVIDER` (`openai_compat` \| `anthropic`), คำนวณกรอบเวลาย้อนหลัง 28 ชม. ตาม `Asia/Bangkok` |
 | `pipeline/sources.py` | รายชื่อ 15 RSS Feeds, `is_official`, `priority_weight`, `allowed_link_domains` |
 | `pipeline/schemas.py` | Pydantic Contracts (`RawScrapedItem`, `Stage1BatchOutput`, `Stage2EditorialOutput`) + `derive_ict_week_and_cycle()` สำหรับคำนวณ `week_id`/`batch_type` รายชิ้นตามเวลาไทย |
@@ -71,6 +74,7 @@ Frontend React SPA (Vercel Auto-Deploy จาก branch main, Root Directory = f
 | `frontend/src/components/EditorialSelect.tsx` | Custom Accessible Dropdown บรรทัดเดียว (รองรับ `compactLabel` เฉพาะจอมือถือ `<640px` แทน native `<select>` แก้ปัญหาลูกศรซ้อนและข้อความล้นกรอบ) |
 | `frontend/src/components/NewsCard.tsx` | การ์ดแบบ stretched `<a href="?news=...">` (รองรับ Middle-click/Ctrl+Click เปิดแท็บใหม่), แท็กบริษัทแบบ pill เล็ก (ไม่มีจุดคั่น `·` ลอยท้ายบรรทัดบน `360px`), ป้ายความน่าเชื่อถือ 5 ระดับ, Hero Card แสดง `tldr_th` ครบจบประโยค (`line-clamp-none`), ใช้ `transition-[border-color,box-shadow]`, ภาพ Lead `loading="eager"` + `fetchPriority="high"` |
 | `frontend/src/components/ReaderModal.tsx` | หน้าต่างอ่านละเอียด 4 ชั้น, แถบหมายเหตุพรีปรินต์/สื่อรอยืนยัน/ข่าวลือ, กล่อง `เข้าใจง่ายใน 1 ประโยค` + พจนานุกรม `ศัพท์เทคนิคในบทความนี้` สำหรับหมวดวิจัย, แยกป้าย `บทความต้นทาง` vs `กระทู้คอมมูนิตี้` ใน Rumor Radar, ปุ่มแชร์ลิงก์/คัดลอก/บันทึก, คีย์บอร์ด `← / → / Esc`, Focus Trap |
+| `frontend/src/components/CampaignsView.tsx` | หน้าเฉพาะ `โปรฯ & รีเซ็ต Token` (`?tab=campaigns_resets`) กรอง 3 ทาง (`ดูทั้งสอง \| รีเซ็ต Token \| แคมเปญ & โปรฯ`), กรองค่าย/สถานะ และกล่องเวลาไทย `ICT UTC+7` |
 | `frontend/src/components/FooterInfoModal.tsx` | หน้าต่างความโปร่งใสท้ายเว็บ (เกี่ยวกับ AINEWS / แหล่งข่าว & เกณฑ์ตรวจสอบ / แจ้งแก้ไข) |
 | `frontend/src/components/BroadsheetSkeleton.tsx` | Skeleton ระหว่างโหลดครั้งแรกและรอ Hydrate คลังย้อนหลัง (ป้องกันแฟลชเลข `0`) |
 | `frontend/src/components/ErrorBoundary.tsx` | React Error Boundary กันหน้าขาวเมื่อเกิด Runtime Error |
@@ -79,6 +83,7 @@ Frontend React SPA (Vercel Auto-Deploy จาก branch main, Root Directory = f
 
 ### 2.3 Database & CI (`supabase/`, `.github/`)
 - `supabase/schema.sql` — DDL สร้างตาราง `news_items`, `pipeline_runs`, Constraints, Indexes และ RLS
+- `supabase/campaigns_schema.sql` — DDL สร้างตาราง `token_campaigns` (Public Read-Only RLS) สำหรับหน้าแคมเปญ & รีเซ็ต Token
 - `supabase/security_hardening.sql` — สคริปต์ปิด public read บน `pipeline_runs`, revoke write สิทธิ์ `anon`, pin `search_path`, ตั้ง `statement_timeout = '3s'`
 - `.github/workflows/daily_news_pipeline.yml` — Workflow รันรายวัน (แยก Step `--dry-run` ไม่ส่ง Write Secrets, ตรวจ Validate Inputs ป้องกัน Injection)
 

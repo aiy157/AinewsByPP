@@ -17,10 +17,11 @@ import argparse
 import json
 import logging
 import sys
-from datetime import datetime
+from datetime import datetime, timedelta
 from typing import Any, Dict, List, Optional
 
 from pipeline.ai_processor.batch_client import create_llm_runner
+from pipeline.ai_processor.campaign_extractor import extract_token_campaigns
 from pipeline.ai_processor.stage1_haiku import (
     build_token_budgeted_chunks,
     run_stage1_haiku,
@@ -35,8 +36,10 @@ from pipeline.config import (
     resolve_batch_type_and_window,
 )
 from pipeline.db.supabase_client import AinewsSupabaseClient, PublishedDedupContext
+from pipeline.ingestion.campaign_fetcher import fetch_campaign_signals
 from pipeline.ingestion.community_rumor_fetcher import fetch_rumor_community_items
 from pipeline.ingestion.deduplicator import (
+    canonicalize_url,
     filter_out_published_urls,
     prepare_ingestion_streams,
 )
@@ -451,9 +454,39 @@ def run_pipeline(
         else:
             logger.info("Skipping pipeline_runs audit write (--skip-run-audit / backfill mode).")
 
+        # Non-blocking Step 6: Sync AI Token Quota Resets & Campaigns (daily runs only)
+        campaigns_saved = 0
+        if record_run_audit:
+            try:
+                camp_start = window_end_utc - timedelta(days=7)
+                camp_signals = fetch_campaign_signals(
+                    config=config,
+                    window_start_utc=camp_start,
+                    window_end_utc=window_end_utc,
+                    extra_raw_items=verified_items + rumor_items,
+                )
+                seen_camp_urls, seen_camp_slugs = db.fetch_existing_campaign_context(days=60)
+                new_camp_signals = [
+                    s for s in camp_signals if canonicalize_url(s.url) not in seen_camp_urls
+                ]
+                if new_camp_signals:
+                    extracted_campaigns = extract_token_campaigns(
+                        runner=runner,
+                        config=config,
+                        signals=new_camp_signals,
+                        existing_slugs=seen_camp_slugs,
+                    )
+                    campaigns_saved = db.upsert_token_campaigns(extracted_campaigns)
+            except Exception as camp_exc:
+                logger.warning(
+                    "Non-blocking campaign/token-reset sync skipped due to error: %s",
+                    camp_exc,
+                )
+
         logger.info(
-            "PIPELINE COMPLETED SUCCESSFULLY | saved=%d briefs | graduated_rumors_removed=%d | est_cost=$%.4f",
+            "PIPELINE COMPLETED SUCCESSFULLY | saved=%d briefs | campaigns=%d | graduated_rumors_removed=%d | est_cost=$%.4f",
             final_news_count,
+            campaigns_saved,
             removed_rumors_count,
             est_cost,
         )

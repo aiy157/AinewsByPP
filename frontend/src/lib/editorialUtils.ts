@@ -1,12 +1,14 @@
 import {
   ALL_COMPANIES,
   BatchType,
+  CampaignTypeFilter,
   CompanyTag,
   CycleFilter,
   NewsItem,
   PageTabId,
   SortOrder,
   SourceUrlItem,
+  TokenCampaignItem,
   ViewMode,
 } from '../types/news';
 
@@ -127,6 +129,109 @@ export function formatThaiDateCE(isoOrDayKey?: string): string {
     return isoOrDayKey;
   }
   return `${day} ${monthLabel} ${year}`;
+}
+
+/**
+ * Formats an ISO timestamp into deterministic Thailand Time (Asia/Bangkok, ICT UTC+7)
+ * with Common Era year, e.g. "3 ม.ค. 2027 · 14:59 น. ICT".
+ */
+export function formatThaiDateTimeCE(isoString?: string | null): string {
+  if (!isoString) return '—';
+  const ms = parseTimestamp(isoString);
+  if (!ms) return '—';
+  try {
+    const parts = new Intl.DateTimeFormat('en-GB', {
+      timeZone: 'Asia/Bangkok',
+      calendar: 'gregory',
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit',
+      hour: '2-digit',
+      minute: '2-digit',
+      hourCycle: 'h23',
+    }).formatToParts(new Date(ms));
+    const y = Number(parts.find((p) => p.type === 'year')?.value);
+    const mIdx = Number(parts.find((p) => p.type === 'month')?.value) - 1;
+    const d = Number(parts.find((p) => p.type === 'day')?.value);
+    const hh = parts.find((p) => p.type === 'hour')?.value ?? '00';
+    const mm = parts.find((p) => p.type === 'minute')?.value ?? '00';
+    const monthLabel = THAI_SHORT_MONTHS[mIdx];
+    if (monthLabel && Number.isFinite(y) && Number.isFinite(d)) {
+      return `${d} ${monthLabel} ${y} · ${hh}:${mm} น. ICT`;
+    }
+  } catch {
+    // Fallback below
+  }
+  return formatThaiDateCE(isoString);
+}
+
+export interface CampaignLiveStatus {
+  key: 'active' | 'recent_reset' | 'upcoming' | 'expired' | 'info';
+  label: string;
+  remainingLabel?: string;
+}
+
+function formatThaiDuration(diffMs: number): string {
+  const totalMinutes = Math.max(1, Math.floor(diffMs / 60_000));
+  const days = Math.floor(totalMinutes / 1440);
+  const hours = Math.floor((totalMinutes % 1440) / 60);
+  const minutes = totalMinutes % 60;
+  if (days > 0) {
+    return hours > 0 ? `เหลืออีก ${days} วัน ${hours} ชม.` : `เหลืออีก ${days} วัน`;
+  }
+  if (hours > 0) {
+    return `เหลืออีก ${hours} ชม. ${minutes} นาที`;
+  }
+  return `เหลืออีก ${minutes} นาที`;
+}
+
+/**
+ * Computes real-time Thai campaign / reset status relative to current wall-clock time.
+ */
+export function getCampaignLiveStatus(
+  item: Pick<
+    TokenCampaignItem,
+    'event_type' | 'starts_at' | 'ends_at' | 'reset_at' | 'published_at'
+  >,
+  nowMs: number = Date.now()
+): CampaignLiveStatus {
+  const startMs = parseTimestamp(item.starts_at ?? undefined);
+  const endMs = parseTimestamp(item.ends_at ?? undefined);
+  const resetMs = parseTimestamp(item.reset_at ?? undefined);
+  const pubMs = parseTimestamp(item.published_at);
+
+  if (endMs && endMs < nowMs) {
+    return { key: 'expired', label: 'สิ้นสุดแล้ว' };
+  }
+  if (startMs && startMs > nowMs) {
+    return {
+      key: 'upcoming',
+      label: 'กำลังจะเริ่ม',
+      remainingLabel: formatThaiDuration(startMs - nowMs).replace('เหลืออีก', 'เริ่มใน'),
+    };
+  }
+  if (endMs && endMs >= nowMs) {
+    return {
+      key: 'active',
+      label: 'กำลังมีผล',
+      remainingLabel: formatThaiDuration(endMs - nowMs),
+    };
+  }
+
+  const refResetMs = resetMs || pubMs;
+  if (item.event_type === 'token_reset' || item.event_type === 'both') {
+    const ageDays = refResetMs ? (nowMs - refResetMs) / 86_400_000 : 999;
+    if (ageDays <= 14) {
+      return { key: 'recent_reset', label: 'เพิ่งรีเซ็ต' };
+    }
+    return { key: 'expired', label: 'ประกาศย้อนหลัง' };
+  }
+
+  const ageDays = pubMs ? (nowMs - pubMs) / 86_400_000 : 999;
+  if (ageDays <= 14) {
+    return { key: 'active', label: 'แคมเปญล่าสุด' };
+  }
+  return { key: 'info', label: 'ประกาศย้อนหลัง' };
 }
 
 /**
@@ -552,6 +657,7 @@ const VALID_TABS = new Set<PageTabId>([
   'partnerships_deals',
   'policy_rules',
   'rumor_radar',
+  'campaigns_resets',
 ]);
 
 const VALID_COMPANIES = new Set<CompanyTag | 'ALL'>(['ALL', ...ALL_COMPANIES]);
@@ -564,6 +670,7 @@ export interface UrlViewState {
   sortOrder: SortOrder;
   searchScope: SearchScope;
   tab: PageTabId;
+  campaignType: CampaignTypeFilter;
   company: CompanyTag | 'ALL';
   q: string;
   saved: boolean;
@@ -606,6 +713,10 @@ export function parseUrlState(search: string, defaultViewMode: ViewMode): UrlVie
   const rawTab = params.get('tab') as PageTabId | null;
   const tab: PageTabId = rawTab && VALID_TABS.has(rawTab) ? rawTab : 'overview';
 
+  const rawCtype = params.get('ctype');
+  const campaignType: CampaignTypeFilter =
+    rawCtype === 'token_reset' || rawCtype === 'campaign' ? rawCtype : 'all';
+
   const rawCompany = params.get('company') as CompanyTag | 'ALL' | null;
   const company: CompanyTag | 'ALL' =
     rawCompany && VALID_COMPANIES.has(rawCompany) ? rawCompany : 'ALL';
@@ -624,6 +735,7 @@ export function parseUrlState(search: string, defaultViewMode: ViewMode): UrlVie
     sortOrder,
     searchScope,
     tab,
+    campaignType,
     company,
     q,
     saved,
@@ -659,7 +771,10 @@ export function buildUrlFromState(
   if (state.tab !== 'overview') {
     params.set('tab', state.tab);
   }
-  if (state.company !== 'ALL') {
+  if (state.tab === 'campaigns_resets' && state.campaignType !== 'all') {
+    params.set('ctype', state.campaignType);
+  }
+  if (state.company !== 'ALL' && state.tab !== 'campaigns_resets') {
     params.set('company', state.company);
   }
   if (state.sortOrder !== 'latest') {

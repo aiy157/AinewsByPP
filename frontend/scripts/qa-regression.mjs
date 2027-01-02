@@ -271,6 +271,7 @@ try {
       sortOrder: 'latest',
       searchScope: 'period',
       tab: 'overview',
+      campaignType: 'all',
       company: 'ALL',
       q: '',
       saved: false,
@@ -280,6 +281,30 @@ try {
     '2026-W52'
   );
   assert.equal(allUrl, '/?mode=all');
+
+  // 9. Campaigns & Token Quota Reset tracker (?tab=campaigns_resets&ctype=...) + ICT time formatting
+  const campParsed = utils.parseUrlState('?tab=campaigns_resets&ctype=token_reset', 'daily');
+  assert.equal(campParsed.tab, 'campaigns_resets');
+  assert.equal(campParsed.campaignType, 'token_reset');
+  const campUrl = utils.buildUrlFromState(
+    {
+      viewMode: 'daily',
+      day: '2026-12-26',
+      week: '2026-W52',
+      cycle: 'all',
+      sortOrder: 'latest',
+      searchScope: 'all',
+      tab: 'campaigns_resets',
+      campaignType: 'campaign',
+      company: 'ALL',
+      q: '',
+      saved: false,
+      newsSlug: null,
+    },
+    '2026-12-26',
+    '2026-W52'
+  );
+  assert.equal(campUrl, '/?tab=campaigns_resets&ctype=campaign');
 } finally {
   if (prevWindow === undefined) {
     delete globalThis.window;
@@ -288,9 +313,57 @@ try {
   }
 }
 
+assert.equal(utils.formatThaiDateTimeCE('2027-01-03T07:59:00Z'), '3 ม.ค. 2027 · 14:59 น. ICT');
+const nowRef = Date.parse('2027-01-02T15:00:00Z');
+assert.equal(
+  utils.getCampaignLiveStatus(
+    {
+      event_type: 'both',
+      starts_at: '2026-12-21T00:00:00Z',
+      ends_at: '2027-01-04T07:59:00Z',
+      reset_at: null,
+      published_at: '2026-12-21T08:00:00Z',
+    },
+    nowRef
+  ).key,
+  'active'
+);
+assert.equal(
+  utils.getCampaignLiveStatus(
+    {
+      event_type: 'campaign',
+      starts_at: null,
+      ends_at: '2026-12-30T00:00:00Z',
+      reset_at: null,
+      published_at: '2026-12-20T00:00:00Z',
+    },
+    nowRef
+  ).key,
+  'expired'
+);
+assert.equal(
+  utils.getCampaignLiveStatus(
+    {
+      event_type: 'token_reset',
+      starts_at: null,
+      ends_at: null,
+      reset_at: '2027-01-01T00:00:00Z',
+      published_at: '2027-01-01T00:00:00Z',
+    },
+    nowRef
+  ).key,
+  'recent_reset'
+);
+
 const typesSrc = readSrc('types/news.ts');
+const supabaseSrc = readSrc('lib/supabase.ts');
+const campaignsViewSrc = readSrc('components/CampaignsView.tsx');
 assert.ok(typesSrc.includes("'daily' | 'weekly' | 'all'"), "ViewMode must include 'all'");
+assert.ok(typesSrc.includes("'campaigns_resets'"), "PageTabId must include 'campaigns_resets'");
 assert.ok(filterSrc.includes("{ id: 'all', label: 'ทั้งหมด' }"), 'FilterBar must expose All News mode option');
+assert.ok(tabSrc.includes('โปรฯ & รีเซ็ต Token'), 'TabNavigation must expose Campaigns & Token Reset tab');
+assert.ok(supabaseSrc.includes('fetchTokenCampaigns'), 'supabase.ts must export fetchTokenCampaigns');
+assert.ok(campaignsViewSrc.includes('ดูทั้งสอง') && campaignsViewSrc.includes('รีเซ็ต Token') && campaignsViewSrc.includes('แคมเปญ & โปรฯ'), 'CampaignsView must include 3-way filter');
 assert.ok(appSrc.includes('แสดงข่าวเพิ่มเติม (+30 ข่าว)'), 'App must paginate All News mode with load-more button');
 
-console.log('ALL FRONTEND QA REGRESSION TESTS PASSED (8/8 suites, Qa_test01–Qa_test06 + All Archive invariants)!');
+console.log('ALL FRONTEND QA REGRESSION TESTS PASSED (9/9 suites, Qa_test01–Qa_test06 + All Archive + Campaigns invariants)!');

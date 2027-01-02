@@ -13,18 +13,21 @@ import {
 } from 'lucide-react';
 import {
   ALL_COMPANIES,
+  CampaignTypeFilter,
   CompanyTag,
   CycleFilter,
   DayOption,
   NewsItem,
   PageTabId,
   SortOrder,
+  TokenCampaignItem,
   VERIFIED_CATEGORIES,
   ViewMode,
 } from './types/news';
 import {
   fetchInitialNewsItems,
   fetchRemainingArchiveItems,
+  fetchTokenCampaigns,
 } from './lib/supabase';
 import {
   buildArticleHref,
@@ -51,6 +54,7 @@ import { FontScale, NewsCard } from './components/NewsCard';
 import { ReaderModal } from './components/ReaderModal';
 import { BroadsheetSkeleton } from './components/BroadsheetSkeleton';
 import { FooterInfoModal, FooterInfoTab } from './components/FooterInfoModal';
+import { CampaignsView } from './components/CampaignsView';
 
 function safeGetStorage(key: string): string | null {
   try {
@@ -183,8 +187,10 @@ export const App: React.FC = () => {
     );
   }, []);
 
-  // 3. Data State (2-Phase Progressive Fetch: fast initial edition + silent archive hydration)
+  // 3. Data State (2-Phase Progressive Fetch: fast initial edition + silent archive hydration + campaigns)
   const [allNews, setAllNews] = useState<NewsItem[]>([]);
+  const [tokenCampaigns, setTokenCampaigns] = useState<TokenCampaignItem[]>([]);
+  const [campaignsTableMissing, setCampaignsTableMissing] = useState<boolean>(false);
   const [dataSource, setDataSource] = useState<'supabase' | 'mock'>('mock');
   const [statusNotice, setStatusNotice] = useState<string | undefined>(
     undefined
@@ -212,6 +218,8 @@ export const App: React.FC = () => {
     initialUrlState.searchScope
   );
   const [activeTab, setActiveTab] = useState<PageTabId>(initialUrlState.tab);
+  const [campaignTypeFilter, setCampaignTypeFilter] =
+    useState<CampaignTypeFilter>(initialUrlState.campaignType);
   const [visibleLimit, setVisibleLimit] = useState<number>(30);
   const [visibleRumorLimit, setVisibleRumorLimit] = useState<number>(15);
 
@@ -242,12 +250,17 @@ export const App: React.FC = () => {
     setLoading(true);
     setArchiveHydrating(false);
 
-    const initial = await fetchInitialNewsItems();
+    const [initial, campaignsRes] = await Promise.all([
+      fetchInitialNewsItems(),
+      fetchTokenCampaigns(),
+    ]);
     if (loadGenRef.current !== gen) return;
 
     setAllNews(initial.items);
     setDataSource(initial.source);
     setStatusNotice(initial.errorMessage);
+    setTokenCampaigns(campaignsRes.items);
+    setCampaignsTableMissing(Boolean(campaignsRes.tableMissing));
 
     const initialDays = Array.from(
       new Set(initial.items.map((i) => getItemPublishedDay(i)).filter(Boolean))
@@ -407,6 +420,7 @@ export const App: React.FC = () => {
       setSortOrder(parsed.sortOrder);
       setSearchScope(parsed.searchScope);
       setActiveTab(parsed.tab);
+      setCampaignTypeFilter(parsed.campaignType);
       setSelectedCompany(parsed.company);
       setSearchQuery(parsed.q);
       setShowOnlyBookmarked(parsed.saved);
@@ -443,6 +457,7 @@ export const App: React.FC = () => {
         sortOrder,
         searchScope,
         tab: activeTab,
+        campaignType: campaignTypeFilter,
         company: selectedCompany,
         q: searchQuery,
         saved: showOnlyBookmarked,
@@ -475,6 +490,7 @@ export const App: React.FC = () => {
     sortOrder,
     searchScope,
     activeTab,
+    campaignTypeFilter,
     selectedCompany,
     searchQuery,
     showOnlyBookmarked,
@@ -527,6 +543,11 @@ export const App: React.FC = () => {
   const handleSelectTab = useCallback((tab: PageTabId) => {
     navSourceRef.current = 'push';
     setActiveTab(tab);
+  }, []);
+
+  const handleSelectCampaignType = useCallback((ctype: CampaignTypeFilter) => {
+    navSourceRef.current = 'push';
+    setCampaignTypeFilter(ctype);
   }, []);
 
   const handleSelectCompany = useCallback((company: CompanyTag | 'ALL') => {
@@ -700,8 +721,9 @@ export const App: React.FC = () => {
       policy_rules: verifiedItems.filter((i) => i.category === 'policy_rules')
         .length,
       rumor_radar: rumorItems.length,
+      campaigns_resets: tokenCampaigns.length,
     };
-  }, [verifiedItems, rumorItems, filteredAndSortedItems]);
+  }, [verifiedItems, rumorItems, filteredAndSortedItems, tokenCampaigns.length]);
 
   const activeVerifiedCategoryMeta = useMemo(
     () => VERIFIED_CATEGORIES.find((c) => c.id === activeTab),
@@ -880,6 +902,7 @@ export const App: React.FC = () => {
     setSortOrder('latest');
     setSearchScope('all');
     setActiveTab('overview');
+    setCampaignTypeFilter('all');
     setShowOnlyBookmarked(false);
     setSelectedCompany('ALL');
     setSearchQuery('');
@@ -900,17 +923,20 @@ export const App: React.FC = () => {
       ? formatWeekLabelCE(selectedWeek)
       : 'มุมมองรายสัปดาห์';
 
-  const editionBadgeLabel = showOnlyBookmarked
-    ? `ที่บันทึกไว้ · ${activeBookmarkedCount} ข่าว`
-    : isGlobalSearchActive
-    ? `ค้นหาทั้งคลัง · พบ ${filteredAndSortedItems.length} ข่าว`
-    : viewMode === 'all'
-    ? `คลังข่าวทั้งหมด · ${allNews.length}${archiveHydrating ? '+' : ''} ข่าว`
-    : viewMode === 'daily'
-    ? `ฉบับรายวัน · ${selectedDay ? formatThaiDateCE(selectedDay) : '—'}`
-    : selectedWeek
-    ? formatWeekLabelCE(selectedWeek)
-    : 'รายสัปดาห์';
+  const editionBadgeLabel =
+    activeTab === 'campaigns_resets'
+      ? `แคมเปญ & รีเซ็ต Token · ${tokenCampaigns.length} รายการ`
+      : showOnlyBookmarked
+      ? `ที่บันทึกไว้ · ${activeBookmarkedCount} ข่าว`
+      : isGlobalSearchActive
+      ? `ค้นหาทั้งคลัง · พบ ${filteredAndSortedItems.length} ข่าว`
+      : viewMode === 'all'
+      ? `คลังข่าวทั้งหมด · ${allNews.length}${archiveHydrating ? '+' : ''} ข่าว`
+      : viewMode === 'daily'
+      ? `ฉบับรายวัน · ${selectedDay ? formatThaiDateCE(selectedDay) : '—'}`
+      : selectedWeek
+      ? formatWeekLabelCE(selectedWeek)
+      : 'รายสัปดาห์';
 
   return (
     <div className="min-h-screen flex flex-col bg-canvas text-ink-primary">
@@ -977,7 +1003,7 @@ export const App: React.FC = () => {
         )}
 
         {/* Saved Bookmarks Cross-Edition Banner */}
-        {showOnlyBookmarked && (
+        {showOnlyBookmarked && activeTab !== 'campaigns_resets' && (
           <div className="px-4 py-2.5 rounded-md bg-editorial-soft border border-editorial/30 text-xs text-ink-secondary flex flex-wrap items-center justify-between gap-3">
             <span>
               กำลังแสดง
@@ -997,7 +1023,7 @@ export const App: React.FC = () => {
         )}
 
         {/* Active Search Scope Indicator Banner (suppressed from showing 0 while hydrating archive) */}
-        {isSearchActive && !showOnlyBookmarked && (
+        {isSearchActive && !showOnlyBookmarked && activeTab !== 'campaigns_resets' && (
           <div className="px-4 py-2.5 rounded-md bg-surface border border-rule-strong text-xs text-ink-secondary flex flex-wrap items-center justify-between gap-2.5">
             <div className="flex items-center gap-2 min-w-0">
               <Search className="w-3.5 h-3.5 text-editorial shrink-0" />
@@ -1072,36 +1098,47 @@ export const App: React.FC = () => {
           </div>
         )}
 
-        {/* Streamlined Utility Filter Bar (Custom Single-Line Dropdown + Mobile Drawer) */}
-        <FilterBar
-          loading={isEffectiveLoading}
-          archiveHydrating={archiveHydrating}
-          showOnlyBookmarked={showOnlyBookmarked}
-          isGlobalSearchActive={isGlobalSearchActive}
-          totalArchiveCount={allNews.length}
-          totalArchiveDays={availableDays.length}
-          viewMode={viewMode}
-          onSelectViewMode={handleSelectViewMode}
-          availableDays={availableDays}
-          selectedDay={selectedDay}
-          onSelectDay={handleSelectDay}
-          availableWeeks={availableWeeks}
-          selectedWeek={selectedWeek}
-          onSelectWeek={handleSelectWeek}
-          selectedCycle={selectedCycle}
-          onSelectCycle={handleSelectCycle}
-          sortOrder={sortOrder}
-          onSelectSortOrder={handleSelectSortOrder}
-          selectedCompany={selectedCompany}
-          onSelectCompany={handleSelectCompany}
-          searchQuery={searchQuery}
-          onSearchChange={handleSearchChange}
-          searchScope={searchScope}
-          onSearchScopeChange={handleSelectSearchScope}
-          companyCounts={companyCounts}
-        />
+        {/* Streamlined Utility Filter Bar (hidden on Campaigns & Resets page) */}
+        {activeTab !== 'campaigns_resets' && (
+          <FilterBar
+            loading={isEffectiveLoading}
+            archiveHydrating={archiveHydrating}
+            showOnlyBookmarked={showOnlyBookmarked}
+            isGlobalSearchActive={isGlobalSearchActive}
+            totalArchiveCount={allNews.length}
+            totalArchiveDays={availableDays.length}
+            viewMode={viewMode}
+            onSelectViewMode={handleSelectViewMode}
+            availableDays={availableDays}
+            selectedDay={selectedDay}
+            onSelectDay={handleSelectDay}
+            availableWeeks={availableWeeks}
+            selectedWeek={selectedWeek}
+            onSelectWeek={handleSelectWeek}
+            selectedCycle={selectedCycle}
+            onSelectCycle={handleSelectCycle}
+            sortOrder={sortOrder}
+            onSelectSortOrder={handleSelectSortOrder}
+            selectedCompany={selectedCompany}
+            onSelectCompany={handleSelectCompany}
+            searchQuery={searchQuery}
+            onSearchChange={handleSearchChange}
+            searchScope={searchScope}
+            onSearchScopeChange={handleSelectSearchScope}
+            companyCounts={companyCounts}
+          />
+        )}
 
-        {isEffectiveLoading ? (
+        {activeTab === 'campaigns_resets' ? (
+          <CampaignsView
+            campaigns={tokenCampaigns}
+            loading={loading}
+            tableMissing={campaignsTableMissing}
+            typeFilter={campaignTypeFilter}
+            onTypeFilterChange={handleSelectCampaignType}
+            fontScale={fontScale}
+          />
+        ) : isEffectiveLoading ? (
           <BroadsheetSkeleton />
         ) : (
           <>

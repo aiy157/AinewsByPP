@@ -64,6 +64,7 @@ Ainews/
 ├── .agents/skills/                    # Installed workspace Agent Skills
 ├── supabase/
 │   ├── schema.sql                     # Tables (news_items, pipeline_runs), constraints, indexes, RLS
+│   ├── campaigns_schema.sql           # Table token_campaigns (AI token resets & promos, read-only RLS)
 │   ├── security_hardening.sql         # Idempotent RLS/privilege hardening & 3s anon statement_timeout
 │   └── seed_mock_data.sql             # Sample Thai editorial briefs for local testing
 ├── pipeline/                          # Python 3.11+ Data & AI Processing Pipeline
@@ -73,11 +74,13 @@ Ainews/
 │   ├── prompts.py                     # Cacheable v2.4.2 prompts, XML sandboxing, plain-Thai research takeaways & Gates 1–2
 │   ├── main.py                        # Pipeline orchestrator (--dry-run, --provider, --batch-type, --lookback-hours, --window-start-ict/--window-end-ict, --skip-run-audit)
 │   ├── backfill_days.py               # Chronological ICT day-by-day historical backfill runner (--start-date, --end-date, --dry-run)
+│   ├── sync_campaigns.py              # Standalone AI token reset & campaign tracker CLI (--lookback-days, --dry-run)
 │   ├── requirements.txt
 │   ├── ingestion/
 │   │   ├── http_safety.py             # SSRF DNS/IP/redirect guard, 5MB stream cap & domain allowlist
 │   │   ├── rss_fetcher.py             # Pipe 1: Verified RSS ingestion + "[ลือ]" press-rumor routing
 │   │   ├── community_rumor_fetcher.py # Pipe 2: HN Algolia + Lobste.rs + companion external links
+│   │   ├── campaign_fetcher.py        # Free multi-source token reset & promo signal fetcher (Google News RSS, TestingCatalog, Copilot Changelog, HN)
 │   │   ├── reddit_fetcher.py          # Optional official Reddit OAuth2 integration
 │   │   ├── image_extractor.py         # 3-Tier zero-cost external image extractor
 │   │   └── deduplicator.py            # Canonical URL dedup & strict verified/rumor stream isolation
@@ -85,6 +88,7 @@ Ainews/
 │   │   ├── batch_client.py            # LLMRunner protocol, factory & Anthropic Message Batches + Option 3B Fallback
 │   │   ├── openai_compat_client.py    # OpenAI-compatible runner (Adaption Labs SSE streaming, /models resolver, <think> strip)
 │   │   ├── list_models.py             # Zero-cost CLI to inspect live provider model IDs & check resolution
+│   │   ├── campaign_extractor.py      # Thai token reset & campaign extractor with ICT (UTC+7) conversion
 │   │   ├── stage1_haiku.py            # Stage 1 chunking, Gate 1 & companion extra_source_urls preservation
 │   │   └── stage2_opus.py             # Stage 2 Thai editorial synthesis, Gate 2 & URL+semantic rumor graduation
 │   └── db/
@@ -99,7 +103,7 @@ Ainews/
 │   └── src/
 │       ├── App.tsx                    # Broadsheet layout, URL routing, counts & progressive fetch
 │       ├── components/                # Header, TabNavigation, FilterBar, EditorialSelect, NewsCard,
-│       │                              # ReaderModal, FooterInfoModal, BroadsheetSkeleton,
+│       │                              # ReaderModal, CampaignsView, FooterInfoModal, BroadsheetSkeleton,
 │       │                              # RichThaiText, ErrorBoundary
 │       ├── lib/
 │       │   ├── editorialUtils.ts      # ICT dates/weeks, 5-tier trust badges, search, URL state

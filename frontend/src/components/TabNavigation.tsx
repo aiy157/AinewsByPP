@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { AlertTriangle, ChevronLeft, ChevronRight } from 'lucide-react';
+import { AlertTriangle, ChevronLeft, ChevronRight, RefreshCw } from 'lucide-react';
 import { PageTabId } from '../types/news';
 
 interface TabNavigationProps {
@@ -26,6 +26,7 @@ export const TabNavigation: React.FC<TabNavigationProps> = ({
   countScopeNote = 'ยอดรายหมวดของฉบับนี้',
 }) => {
   const isRumorActive = activeTab === 'rumor_radar';
+  const isCampaignActive = activeTab === 'campaigns_resets';
   const navRef = useRef<HTMLElement | null>(null);
   const [canScrollLeft, setCanScrollLeft] = useState(false);
   const [canScrollRight, setCanScrollRight] = useState(false);
@@ -109,12 +110,12 @@ export const TabNavigation: React.FC<TabNavigationProps> = ({
           })}
         </div>
 
-        {/* Right: Scope Hint + Strictly Separated Rumor Radar Tab */}
-        <div className="flex items-center gap-3 shrink-0 pr-8 lg:pr-0">
+        {/* Right: Scope Hint + Dedicated Campaigns/Resets & Rumor Radar Tabs */}
+        <div className="flex items-center gap-2 lg:gap-3 shrink-0 pr-8 lg:pr-0">
           {!loading && (
             <span
               title="ตัวเลขบนแต่ละแท็บแสดงยอดข่าวรายหมวดภายใต้ฉบับและตัวกรองค่าย/คำค้นหาปัจจุบัน เพื่อให้สลับดูหมวดอื่นได้สะดวก"
-              className="hidden xl:inline text-[11px] text-ink-muted whitespace-nowrap"
+              className="hidden 2xl:inline text-[11px] text-ink-muted whitespace-nowrap"
             >
               {`ตัวเลขแท็บ = ${countScopeNote}`}
             </span>
@@ -122,10 +123,39 @@ export const TabNavigation: React.FC<TabNavigationProps> = ({
           <div className="flex items-center pl-2.5 lg:pl-3 border-l border-rule shrink-0">
             <button
               type="button"
+              title={`แคมเปญ & รีเซ็ต Token: ${counts.campaigns_resets ?? 0} รายการ (รวมทั้งหมดไม่แยกวัน)`}
+              aria-current={isCampaignActive ? 'page' : undefined}
+              onClick={() => onSelectTab('campaigns_resets')}
+              className={`relative h-12 px-2 lg:px-3 inline-flex items-center gap-1.5 text-[13px] lg:text-sm whitespace-nowrap transition-colors ${
+                isCampaignActive
+                  ? 'font-bold text-verified'
+                  : 'font-semibold text-verified/85 hover:text-verified'
+              }`}
+            >
+              <RefreshCw className="w-3.5 h-3.5 shrink-0" />
+              <span>โปรฯ & รีเซ็ต Token</span>
+              {loading ? (
+                <span
+                  aria-hidden="true"
+                  className="w-4 h-3.5 rounded-full bg-subtle animate-pulse"
+                />
+              ) : (
+                <span className="text-[11px] tabular-nums px-1.5 py-0.5 rounded-full bg-verified/15 text-verified font-bold">
+                  {counts.campaigns_resets ?? 0}
+                </span>
+              )}
+              {isCampaignActive && (
+                <span className="absolute bottom-0 left-2 right-2 h-[2px] bg-verified rounded-full" />
+              )}
+            </button>
+          </div>
+          <div className="flex items-center pl-2 lg:pl-2.5 border-l border-rule shrink-0">
+            <button
+              type="button"
               title={`Rumor Radar: ${counts.rumor_radar ?? 0} ประเด็น (${countScopeNote})`}
               aria-current={isRumorActive ? 'page' : undefined}
               onClick={() => onSelectTab('rumor_radar')}
-              className={`relative h-12 px-2.5 lg:px-3 inline-flex items-center gap-1.5 lg:gap-2 text-[13px] lg:text-sm whitespace-nowrap transition-colors ${
+              className={`relative h-12 px-2 lg:px-3 inline-flex items-center gap-1.5 lg:gap-2 text-[13px] lg:text-sm whitespace-nowrap transition-colors ${
                 isRumorActive
                   ? 'font-bold text-rumor'
                   : 'font-semibold text-rumor/85 hover:text-rumor'

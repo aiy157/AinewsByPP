@@ -22,7 +22,32 @@ export type PageTabId =
   | 'partnerships_deals'
   | 'policy_rules'
   | 'rumor_radar'
+  | 'campaigns_resets'
   | 'overview';
+
+export type CampaignEventType = 'token_reset' | 'campaign' | 'both';
+export type CampaignTypeFilter = 'all' | 'token_reset' | 'campaign';
+
+export interface TokenCampaignItem {
+  id: string;
+  campaign_slug: string;
+  event_type: CampaignEventType;
+  provider: string;
+  affected_plans: string;
+  title_th: string;
+  summary_th: string;
+  benefit_highlight: string;
+  conditions_th?: string | null;
+  thai_time_summary: string;
+  starts_at?: string | null;
+  ends_at?: string | null;
+  reset_at?: string | null;
+  is_official: boolean;
+  source_urls: SourceUrlItem[];
+  published_at: string;
+  created_at?: string;
+  updated_at?: string;
+}
 
 export type CompanyTag =
   | 'OpenAI'
