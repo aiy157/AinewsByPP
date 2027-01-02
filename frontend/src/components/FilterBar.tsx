@@ -94,6 +94,17 @@ export const FilterBar: React.FC<FilterBarProps> = ({
   // Collapse secondary filters (Sort, Weekly Cycle, Company Chips) on mobile by default
   // so Lead Briefing appears immediately above the fold on 375x812 screens
   const [mobileFiltersOpen, setMobileFiltersOpen] = useState(false);
+  const [showZeroCountCompanies, setShowZeroCountCompanies] = useState(false);
+
+  const activeCompanies = ALL_COMPANIES.filter(
+    (c) => loading || (companyCounts[c] ?? 0) > 0 || selectedCompany === c
+  );
+  const zeroCompanies = ALL_COMPANIES.filter(
+    (c) => !loading && (companyCounts[c] ?? 0) === 0 && selectedCompany !== c
+  );
+  const visibleCompanies = showZeroCountCompanies
+    ? ALL_COMPANIES
+    : activeCompanies;
 
   const activeMobileFilterCount =
     (selectedCompany !== 'ALL' ? 1 : 0) +
@@ -143,12 +154,12 @@ export const FilterBar: React.FC<FilterBarProps> = ({
     >
       {/* Row 1: Primary Mode, Period Selector, Mobile Drawer Toggle, Desktop Sort & Search */}
       <div className="flex flex-col lg:flex-row lg:items-center gap-2 sm:gap-2.5 flex-wrap">
-        {/* Compact Mobile Row 1A: Mode + Period + Mobile Filter Drawer Toggle */}
+        {/* Compact Mobile Row 1A: Mode stacked cleanly above Period on <sm (zero 140px truncation) */}
         {!showOnlyBookmarked && (
-          <div className="flex flex-wrap sm:flex-nowrap items-center gap-1.5 sm:gap-2 w-full lg:w-auto">
+          <div className="order-1 flex flex-col sm:flex-row sm:flex-nowrap items-stretch sm:items-center gap-1.5 sm:gap-2 w-full lg:w-auto">
             {/* Primary 3-Mode Switcher: Daily vs Weekly vs All Archive */}
             <div
-              className={`inline-flex min-h-[44px] sm:min-h-0 sm:h-9 p-0 sm:p-0.5 rounded-md bg-subtle border border-rule shrink-0 overflow-hidden transition-opacity ${
+              className={`grid grid-cols-3 w-full sm:w-auto sm:inline-flex min-h-[44px] sm:min-h-0 sm:h-9 p-0 sm:p-0.5 rounded-md bg-subtle border border-rule shrink-0 overflow-hidden transition-opacity ${
                 isGlobalSearchActive && viewMode !== 'all' ? 'opacity-65' : ''
               }`}
               role="group"
@@ -174,12 +185,8 @@ export const FilterBar: React.FC<FilterBarProps> = ({
               })}
             </div>
 
-            {/* Custom Single-Line Period Dropdown or Calm Archive Summary Pill */}
-            <div
-              className={`flex-1 min-w-[132px] sm:flex-none sm:w-64 lg:w-[272px] shrink-0 transition-opacity ${
-                isGlobalSearchActive && viewMode !== 'all' ? 'opacity-75' : ''
-              }`}
-            >
+            {/* Custom Single-Line Period Dropdown (no wrapper opacity so listbox z-50 stays solid!) */}
+            <div className="w-full sm:flex-none sm:w-64 lg:w-[290px] shrink-0">
               {loading ? (
                 <div
                   aria-hidden="true"
@@ -188,9 +195,9 @@ export const FilterBar: React.FC<FilterBarProps> = ({
               ) : viewMode === 'all' ? (
                 <div
                   aria-label="ขอบเขตการแสดงข่าว"
-                  className="w-full h-11 sm:h-9 px-2.5 sm:px-3 rounded-md border border-rule bg-subtle/60 text-xs text-ink-secondary flex items-center justify-between gap-2 min-w-0"
+                  className="w-full h-11 sm:h-9 px-3 rounded-md border border-rule bg-subtle/60 text-xs text-ink-secondary flex items-center justify-between gap-2 min-w-0"
                 >
-                  <span className="font-medium text-ink-primary truncate">
+                  <span className="font-medium text-ink-primary whitespace-nowrap">
                     คลังข่าวทั้งหมด
                   </span>
                   <span className="text-[11px] text-ink-muted tabular-nums whitespace-nowrap shrink-0">
@@ -206,6 +213,7 @@ export const FilterBar: React.FC<FilterBarProps> = ({
                   onChange={onSelectDay}
                   ariaLabel="เลือกวันที่"
                   placeholder="เลือกวันที่"
+                  muted={isGlobalSearchActive}
                   overrideDisplayLabel={
                     isGlobalSearchActive ? 'ค้นหาทุกวัน (ทั้งคลัง)' : undefined
                   }
@@ -220,6 +228,7 @@ export const FilterBar: React.FC<FilterBarProps> = ({
                   onChange={onSelectWeek}
                   ariaLabel="เลือกสัปดาห์"
                   placeholder="เลือกสัปดาห์"
+                  muted={isGlobalSearchActive}
                   overrideDisplayLabel={
                     isGlobalSearchActive ? 'ค้นหาทุกสัปดาห์ (ทั้งคลัง)' : undefined
                   }
@@ -232,10 +241,10 @@ export const FilterBar: React.FC<FilterBarProps> = ({
           </div>
         )}
 
-        {/* Cycle Segmented Control (Weekly mode — always visible on >= sm, inside mobile drawer on < sm) */}
+        {/* Cycle Segmented Control (appears BELOW search/toggle on mobile so thumb target never jumps!) */}
         {!showOnlyBookmarked && viewMode === 'weekly' && (
           <div
-            className={`${
+            className={`order-3 lg:order-2 ${
               mobileFiltersOpen ? 'flex' : 'hidden sm:inline-flex'
             } flex-wrap sm:flex-nowrap min-h-[44px] sm:min-h-0 sm:h-9 p-0 sm:p-0.5 rounded-md bg-subtle border border-rule shrink-0 self-start max-w-full overflow-hidden transition-opacity ${
               isGlobalSearchActive ? 'opacity-65' : ''
@@ -265,9 +274,9 @@ export const FilterBar: React.FC<FilterBarProps> = ({
           </div>
         )}
 
-        {/* Sort Order Segmented Control (Desktop inline / Mobile drawer) */}
+        {/* Sort Order Segmented Control (appears BELOW search/toggle on mobile!) */}
         <div
-          className={`${
+          className={`order-4 lg:order-3 ${
             mobileFiltersOpen || showOnlyBookmarked
               ? 'inline-flex'
               : 'hidden sm:inline-flex'
@@ -295,8 +304,8 @@ export const FilterBar: React.FC<FilterBarProps> = ({
           })}
         </div>
 
-        {/* Search Input + Inline Scope Toggle (type="text" avoids duplicate native X button) */}
-        <div className="flex items-center gap-1.5 flex-1 min-w-[200px] w-full lg:w-auto">
+        {/* Search Input + Inline Scope Toggle + Mobile Drawer Toggle (order-2 on mobile keeps toggle anchored!) */}
+        <div className="order-2 lg:order-4 flex items-center gap-1.5 flex-1 min-w-[200px] w-full lg:w-auto">
           <div className="relative flex-1 min-w-0">
             <Search className="w-3.5 h-3.5 text-ink-muted absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
             <input
@@ -405,7 +414,7 @@ export const FilterBar: React.FC<FilterBarProps> = ({
           )}
         </button>
 
-        {ALL_COMPANIES.map((company) => {
+        {visibleCompanies.map((company) => {
           const count = companyCounts[company] ?? 0;
           const isSelected = selectedCompany === company;
           const isDisabled = !loading && count === 0 && !isSelected;
@@ -437,6 +446,18 @@ export const FilterBar: React.FC<FilterBarProps> = ({
             </button>
           );
         })}
+
+        {!loading && zeroCompanies.length > 0 && (
+          <button
+            type="button"
+            onClick={() => setShowZeroCountCompanies((prev) => !prev)}
+            className="min-h-[44px] sm:min-h-0 sm:h-7 px-2.5 rounded-full text-[11px] font-medium border border-dashed border-rule-strong text-ink-muted hover:text-ink-primary transition-colors"
+          >
+            {showZeroCountCompanies
+              ? 'ซ่อนค่ายที่ไม่มีข่าว'
+              : `ค่ายอื่น (+${zeroCompanies.length})`}
+          </button>
+        )}
 
         {!loading && companyTagSum > (companyCounts['ALL'] ?? 0) && (
           <span

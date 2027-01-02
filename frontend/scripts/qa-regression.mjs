@@ -221,7 +221,7 @@ assert.ok(!cardSrc.includes("normal: 'line-clamp-3'"), 'Hero Card should not lin
 assert.ok(cardSrc.includes('bg-subtle/85 text-ink-secondary'), 'NewsCard should render company label as pill tag without floating middle dot');
 
 assert.ok(modalSrc.includes('getItemPublishedWeekId(item)'), 'ReaderModal must display ICT publication week');
-assert.ok(modalSrc.includes('flex-wrap items-center justify-between'), 'ReaderModal toolbar must wrap safely');
+assert.ok(modalSrc.includes('sm:flex-wrap sm:items-center sm:justify-between'), 'ReaderModal toolbar must wrap safely');
 // QA-R3-MIN-02 (2a): Rumor Radar modal distinguishes original article vs community discussion thread
 assert.ok(modalSrc.includes('บทความต้นทาง') && modalSrc.includes('กระทู้คอมมูนิตี้'), 'ReaderModal must distinguish original article from community thread for rumors');
 // QA-R6-MIN-01: Research modal renders plain-Thai 1-sentence callout & contextual jargon glossary
@@ -314,46 +314,159 @@ try {
 }
 
 assert.equal(utils.formatThaiDateTimeCE('2027-01-03T07:59:00Z'), '3 ม.ค. 2027 · 14:59 น. ICT');
+assert.equal(utils.formatThaiTimeClockCE('2027-01-03T07:59:00Z'), '3 ม.ค. 2027 · 14:59 น.');
 const nowRef = Date.parse('2027-01-02T15:00:00Z');
-assert.equal(
-  utils.getCampaignLiveStatus(
-    {
-      event_type: 'both',
-      starts_at: '2026-12-21T00:00:00Z',
-      ends_at: '2027-01-04T07:59:00Z',
-      reset_at: null,
-      published_at: '2026-12-21T08:00:00Z',
-    },
-    nowRef
-  ).key,
-  'active'
+
+// Campaign currently running -> active (isArchived=false)
+const bothStatusAll = utils.getCampaignLiveStatus(
+  {
+    event_type: 'both',
+    starts_at: '2026-12-21T19:00:00Z',
+    ends_at: '2027-01-04T00:00:00Z',
+    reset_at: '2026-12-25T07:59:00Z',
+    published_at: '2026-12-21T08:00:00Z',
+  },
+  nowRef,
+  'all'
 );
-assert.equal(
-  utils.getCampaignLiveStatus(
-    {
-      event_type: 'campaign',
-      starts_at: null,
-      ends_at: '2026-12-30T00:00:00Z',
-      reset_at: null,
-      published_at: '2026-12-20T00:00:00Z',
-    },
-    nowRef
-  ).key,
-  'expired'
+assert.equal(bothStatusAll.key, 'active');
+assert.equal(bothStatusAll.isArchived, false);
+assert.equal(bothStatusAll.resetSubStatus.isUpcoming, false);
+
+// Same 'both' row viewed under token_reset filter -> reset already happened -> reset_done (isArchived=true)
+const bothStatusReset = utils.getCampaignLiveStatus(
+  {
+    event_type: 'both',
+    starts_at: '2026-12-21T19:00:00Z',
+    ends_at: '2027-01-04T00:00:00Z',
+    reset_at: '2026-12-25T07:59:00Z',
+    published_at: '2026-12-21T08:00:00Z',
+  },
+  nowRef,
+  'token_reset'
 );
-assert.equal(
-  utils.getCampaignLiveStatus(
-    {
-      event_type: 'token_reset',
-      starts_at: null,
-      ends_at: null,
-      reset_at: '2027-01-01T00:00:00Z',
-      published_at: '2027-01-01T00:00:00Z',
-    },
-    nowRef
-  ).key,
-  'recent_reset'
+assert.equal(bothStatusReset.key, 'reset_done');
+assert.equal(bothStatusReset.isArchived, true);
+
+// Expired campaign -> expired (isArchived=true)
+const expCamp = utils.getCampaignLiveStatus(
+  {
+    event_type: 'campaign',
+    starts_at: null,
+    ends_at: '2026-12-30T00:00:00Z',
+    reset_at: null,
+    published_at: '2026-12-20T00:00:00Z',
+  },
+  nowRef
 );
+assert.equal(expCamp.key, 'expired');
+assert.equal(expCamp.isArchived, true);
+
+// Past token_reset -> reset_done (isArchived=true, strictly separated out!)
+const pastReset = utils.getCampaignLiveStatus(
+  {
+    event_type: 'token_reset',
+    starts_at: null,
+    ends_at: null,
+    reset_at: '2027-01-01T00:00:00Z',
+    published_at: '2027-01-01T00:00:00Z',
+  },
+  nowRef
+);
+assert.equal(pastReset.key, 'reset_done');
+assert.equal(pastReset.isArchived, true);
+
+// Future scheduled token_reset -> upcoming_reset (isArchived=false)
+const futureReset = utils.getCampaignLiveStatus(
+  {
+    event_type: 'token_reset',
+    starts_at: null,
+    ends_at: null,
+    reset_at: '2027-01-03T00:00:00Z',
+    published_at: '2027-01-02T12:00:00Z',
+  },
+  nowRef
+);
+assert.equal(futureReset.key, 'upcoming_reset');
+assert.equal(futureReset.isArchived, false);
+
+// 10. Audit remediation invariants:
+// 10a. TechCrunch article mentioning "บน ArXiv" must NOT be stamped as ArXiv preprint
+const techCrunchMentioningArxiv = {
+  ...arxivUrlItem,
+  title_th: 'TechCrunch รายงานงานวิจัยใหม่บน ArXiv',
+  tldr_th: 'รายงานเผยแพร่งานวิจัยบน ArXiv และพูดถึงผลทดสอบ',
+  source_urls: [
+    { title: 'TechCrunch', url: 'https://techcrunch.com/2026/12/31/some-paper/', is_official: false },
+  ],
+};
+assert.equal(utils.getNewsTrustInfo(techCrunchMentioningArxiv).tier, 'press');
+
+// 10b. URL routing preserves ?week=2026-W53 and never emits saved=1 on tab=campaigns_resets
+const prevWin10 = globalThis.window;
+globalThis.window = { location: { pathname: '/' } };
+try {
+  assert.equal(
+    utils.buildUrlFromState(
+      {
+        viewMode: 'weekly',
+        day: '2027-01-02',
+        week: '2026-W53',
+        cycle: 'all',
+        sortOrder: 'latest',
+        searchScope: 'all',
+        tab: 'overview',
+        campaignType: 'all',
+        company: 'ALL',
+        q: '',
+        saved: false,
+        newsSlug: null,
+      },
+      '2027-01-02',
+      '2026-W53'
+    ),
+    '/?mode=weekly&week=2026-W53'
+  );
+  assert.equal(
+    utils.buildUrlFromState(
+      {
+        viewMode: 'daily',
+        day: '2027-01-02',
+        week: '2026-W53',
+        cycle: 'all',
+        sortOrder: 'latest',
+        searchScope: 'all',
+        tab: 'campaigns_resets',
+        campaignType: 'all',
+        company: 'ALL',
+        q: '',
+        saved: true,
+        newsSlug: null,
+      },
+      '2027-01-02',
+      '2026-W53'
+    ),
+    '/?tab=campaigns_resets'
+  );
+} finally {
+  if (prevWin10 === undefined) delete globalThis.window;
+  else globalThis.window = prevWin10;
+}
+assert.equal(utils.parseUrlState('?saved=1&tab=campaigns_resets', 'daily').saved, false);
+
+// 10c. Expanded glossary covers distilled, perplexity, throughput, non-inferiority
+const assayerTerms = glossary
+  .extractResearchGlossaryTerms({
+    title_th: 'Assayer ส่งโมเดล distilled 0.8B',
+    tldr_th: 'วัดค่า perplexity และ throughput พร้อมทดสอบ non-inferiority',
+    key_facts: [],
+    summary_bullets: [],
+  })
+  .map((e) => e.id);
+assert.ok(assayerTerms.includes('distillation'));
+assert.ok(assayerTerms.includes('perplexity'));
+assert.ok(assayerTerms.includes('throughput'));
+assert.ok(assayerTerms.includes('non-inferiority'));
 
 const typesSrc = readSrc('types/news.ts');
 const supabaseSrc = readSrc('lib/supabase.ts');
@@ -364,6 +477,8 @@ assert.ok(filterSrc.includes("{ id: 'all', label: 'ทั้งหมด' }"), '
 assert.ok(tabSrc.includes('โปรฯ & รีเซ็ต Token'), 'TabNavigation must expose Campaigns & Token Reset tab');
 assert.ok(supabaseSrc.includes('fetchTokenCampaigns'), 'supabase.ts must export fetchTokenCampaigns');
 assert.ok(campaignsViewSrc.includes('ดูทั้งสอง') && campaignsViewSrc.includes('รีเซ็ต Token') && campaignsViewSrc.includes('แคมเปญ & โปรฯ'), 'CampaignsView must include 3-way filter');
+assert.ok(campaignsViewSrc.includes('กำลังมีผล / รอรีเซ็ต') && campaignsViewSrc.includes('รีเซ็ตแล้ว / หมดเวลา'), 'CampaignsView must separate active vs archived items');
+assert.ok(campaignsViewSrc.includes('เวลาเริ่ม') && campaignsViewSrc.includes('เวลาสิ้นสุด') && campaignsViewSrc.includes('เวลารีเซ็ต'), 'CampaignsView must display start/end for campaigns and reset time for resets');
 assert.ok(appSrc.includes('แสดงข่าวเพิ่มเติม (+30 ข่าว)'), 'App must paginate All News mode with load-more button');
 
-console.log('ALL FRONTEND QA REGRESSION TESTS PASSED (9/9 suites, Qa_test01–Qa_test06 + All Archive + Campaigns invariants)!');
+console.log('ALL FRONTEND QA REGRESSION TESTS PASSED (10/10 suites, Qa_test01–Qa_test06 + All Archive + Campaigns Thailand-time/separation + Audit fixes)!');

@@ -410,7 +410,12 @@ def run_pipeline(
         # ------------------------------------------------------------------
         # STEP 5: Upsert Curated News, Clear Confirmed Rumors & Log Run
         # ------------------------------------------------------------------
-        final_news_count = db.upsert_news_items(week_id, batch_type, final_items)
+        final_news_count = db.upsert_news_items(
+            week_id,
+            batch_type,
+            final_items,
+            existing_verified_urls=dedup_ctx.verified_urls,
+        )
         uuid_like = [
             ref for ref in superseded_rumor_slugs if len(ref) == 36 and ref.count("-") == 4
         ]
@@ -466,6 +471,7 @@ def run_pipeline(
                     extra_raw_items=verified_items + rumor_items,
                 )
                 seen_camp_urls, seen_camp_slugs = db.fetch_existing_campaign_context(days=60)
+                existing_camp_summaries = db.fetch_existing_campaign_summaries(days=60)
                 new_camp_signals = [
                     s for s in camp_signals if canonicalize_url(s.url) not in seen_camp_urls
                 ]
@@ -475,6 +481,7 @@ def run_pipeline(
                         config=config,
                         signals=new_camp_signals,
                         existing_slugs=seen_camp_slugs,
+                        existing_campaigns=existing_camp_summaries,
                     )
                     campaigns_saved = db.upsert_token_campaigns(extracted_campaigns)
             except Exception as camp_exc:

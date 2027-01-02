@@ -54,9 +54,9 @@ const FEATURED_HEADLINE_SCALE: Record<FontScale, string> = {
 };
 
 const TEASER_SCALE: Record<FontScale, string> = {
-  normal: 'text-[14px] leading-[1.78]',
-  large: 'text-[15.5px] leading-[1.82]',
-  xlarge: 'text-[17px] leading-[1.85]',
+  normal: 'text-[14.5px] leading-[1.82]',
+  large: 'text-[16px] leading-[1.84]',
+  xlarge: 'text-[17.5px] leading-[1.88]',
 };
 
 const FEATURED_CLAMP: Record<FontScale, string> = {
@@ -151,8 +151,8 @@ export const NewsCard: React.FC<NewsCardProps> = ({
           className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full border border-editorial/25 bg-editorial-soft text-editorial text-[10.5px] font-semibold whitespace-nowrap"
         >
           <BookOpen className="w-3 h-3 shrink-0" />
-          <span className="sm:hidden">พรีปรินต์ ArXiv</span>
-          <span className="hidden sm:inline">{trustInfo.shortLabel}</span>
+          <span className="sm:hidden">พรีปรินต์</span>
+          <span className="hidden sm:inline">พรีปรินต์ ArXiv</span>
         </span>
       );
     }
@@ -340,6 +340,14 @@ export const NewsCard: React.FC<NewsCardProps> = ({
                   fetchPriority="high"
                   referrerPolicy="no-referrer"
                   onError={() => setImageFailed(true)}
+                  onLoad={(e) => {
+                    if (
+                      e.currentTarget.naturalWidth < 40 ||
+                      e.currentTarget.naturalHeight < 40
+                    ) {
+                      setImageFailed(true);
+                    }
+                  }}
                   className="w-full h-full object-cover transition-transform duration-300 group-hover:scale-[1.02]"
                 />
               </div>

@@ -28,6 +28,7 @@ import httpx
 from pipeline.config import ICT_TZ, UTC_TZ, PipelineConfig
 from pipeline.ingestion.deduplicator import canonicalize_url
 from pipeline.ingestion.http_safety import (
+    fetch_readable_article_text,
     is_official_domain,
     safe_stream_get,
     validate_public_http_url,
@@ -47,7 +48,7 @@ CAMPAIGN_AI_ENTITY_RE = re.compile(
 CAMPAIGN_EVENT_RE = re.compile(
     r"(?:\b(?:limit|usage|quota|weekly|rate[- ]?limit|token)\s*(?:reset|resets|resetting|boost|boosted|doubled?|bonus)\b|"
     r"\b(?:reset|resets|resetting)\s+(?:your\s+|all\s+|the\s+|claude\s+|codex\s+|cursor\s+|gemini\s+|chatgpt\s+)?(?:usage|limit|limits|quota|token|tokens|weekly)\b|"
-    r"\b(?:2x|3x|double[sd]?|triple[sd]?)\s+(?:usage|limit|limits|quota|credits?|tokens?)\b|"
+    r"\b(?:2x|3x|double[sd]?|triple[sd]?)\s+(?:claude\s+|codex\s+|gemini\s+|chatgpt\s+|cursor\s+|copilot\s+|your\s+)?(?:usage|limit|limits|quota|credits?|tokens?)\b|"
     r"\b(?:free|bonus|promo|promotional|holiday|gift|complimentary|extra)\s+(?:api\s+)?(?:credits?|tokens?|usage|tier|access|months?|trials?)\b|"
     r"\b(?:off[- ]peak|discount(?:ed)?\s+rate|loyalty\s+program|one[- ]time\s+(?:limit\s+)?reset)\b|"
     r"\b(?:plays\s+santa|double\s+claude|free\s+claude\s+code\s+credits)\b|"
@@ -68,6 +69,16 @@ EVERGREEN_GUIDE_RE = re.compile(
     re.IGNORECASE,
 )
 
+# Rejects unannounced leaks/rumors and multi-event recap roundups from live campaign tracker
+RUMOR_RECAP_EXCLUDE_RE = re.compile(
+    r"(?:\b(?:prepares?|preparing|spotted\s+in\s+code|unconfirmed|unverified|rumor|rumour|"
+    r"leaked?|reportedly\s+testing|codename|persimmon)\b|"
+    r"\b(?:\d+\s+confirmed|confirmed,\s*\d+(?:st|nd|rd|th)\s+unverified|recap|roundup)\b)",
+    re.IGNORECASE,
+)
+
+# Rejects Arabic/CJK/Cyrillic aggregators so campaign tracker stays focused on clean EN/TH sources
+_FOREIGN_SCRIPT_SIGNAL_RE = re.compile(r"[\u0400-\u04ff\u0600-\u06ff\u4e00-\u9fff\u3400-\u4dbf]")
 _GOOGLE_NEWS_QUERIES: Tuple[Tuple[str, str], ...] = (
     (
         "Google News (Quota Reset)",
@@ -112,15 +123,36 @@ def _normalize_title_key(title: str) -> str:
     return re.sub(r"[^a-z0-9ก-๛]+", " ", cleaned).strip()[:90]
 
 
+def _title_tokens(title: str) -> Set[str]:
+    norm = _normalize_title_key(title)
+    return {tok for tok in norm.split() if len(tok) >= 2}
+
+
+def _are_titles_fuzzy_duplicate(title_a: str, title_b: str, threshold: float = 0.78) -> bool:
+    """Detects near-duplicate headlines such as 'kicks of 2027' vs 'kicks off 2027' via Jaccard similarity."""
+    tok_a = _title_tokens(title_a)
+    tok_b = _title_tokens(title_b)
+    if not tok_a or not tok_b:
+        return False
+    inter = len(tok_a & tok_b)
+    union = len(tok_a | tok_b)
+    return union > 0 and (inter / union) >= threshold
+
+
 def is_campaign_or_reset_headline(title: str, content: str = "") -> bool:
     """
     Deterministic filter deciding whether a headline/snippet represents a real
-    AI token reset, quota boost, or promotional campaign (rejecting evergreen SEO guides).
+    confirmed AI token reset, quota boost, or promotional campaign (rejecting
+    evergreen SEO guides, unannounced code leaks, multi-event recaps, and foreign aggregators).
     """
     clean_title = (title or "").strip()
     if not clean_title:
         return False
+    if _FOREIGN_SCRIPT_SIGNAL_RE.search(clean_title):
+        return False
     if EVERGREEN_GUIDE_RE.search(clean_title):
+        return False
+    if RUMOR_RECAP_EXCLUDE_RE.search(clean_title):
         return False
     combined = f"{clean_title} {content or ''}"
     if not CAMPAIGN_AI_ENTITY_RE.search(combined):
@@ -203,6 +235,8 @@ def _fetch_rss_campaign_signals(
                 if is_google_news
                 else source_name
             )
+            if _FOREIGN_SCRIPT_SIGNAL_RE.search(display_source):
+                continue
             official_flag = is_official or (
                 not is_google_news and is_official_domain(link)
             )
@@ -389,13 +423,14 @@ def fetch_campaign_signals(
         if passthrough:
             logger.info("Campaign passthrough          -> %d matched from main pipeline", passthrough)
 
-    # Deduplicate by canonical URL and normalized title, prioritizing official/newest
+    # Deduplicate by canonical URL, normalized title key, and Jaccard fuzzy title similarity
     candidates.sort(
         key=lambda x: (x.is_official_source, x.published_at_utc),
         reverse=True,
     )
     seen_urls: Set[str] = set()
     seen_titles: Set[str] = set()
+    kept_raw_titles: List[str] = []
     unique: List[RawCampaignSignal] = []
 
     for sig in candidates:
@@ -403,17 +438,38 @@ def fetch_campaign_signals(
         t_key = _normalize_title_key(sig.title)
         if c_url in seen_urls or (t_key and t_key in seen_titles):
             continue
+        if any(_are_titles_fuzzy_duplicate(sig.title, existing_t) for existing_t in kept_raw_titles):
+            continue
         seen_urls.add(c_url)
         if t_key:
             seen_titles.add(t_key)
+        kept_raw_titles.append(sig.title)
         unique.append(sig)
         if len(unique) >= max_signals:
             break
 
+    # Fetch direct publisher snippets (skip opaque Google News redirect blobs) when short
+    fetched_snippets = 0
+    for idx, sig in enumerate(unique):
+        if fetched_snippets >= 12:
+            break
+        if len(sig.raw_content or "") >= 350 or "news.google.com/rss/" in sig.url.lower():
+            continue
+        fetched_snippets += 1
+        snippet = fetch_readable_article_text(
+            sig.url,
+            user_agent=config.http_user_agent,
+            timeout_seconds=10.0,
+            max_chars=1800,
+        )
+        if snippet and len(snippet) > len(sig.raw_content or "") + 80:
+            unique[idx] = sig.model_copy(update={"raw_content": snippet})
+
     logger.info(
-        "Campaign fetcher total: %d unique signal(s) from %d raw candidates (lookback=%dd).",
+        "Campaign fetcher total: %d unique signal(s) from %d raw candidates (lookback=%dd, enriched=%d).",
         len(unique),
         len(candidates),
         lookback_days,
+        fetched_snippets,
     )
     return unique

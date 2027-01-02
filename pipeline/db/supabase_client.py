@@ -250,6 +250,7 @@ class AinewsSupabaseClient:
         week_id: str,
         batch_type: BatchType,
         items: List[Stage2NewsItem],
+        existing_verified_urls: Optional[Set[str]] = None,
     ) -> int:
         """Idempotently upserts curated news items into public.news_items with strict URL & key dedup."""
         if not items:
@@ -260,6 +261,7 @@ class AinewsSupabaseClient:
         ordered_items = sorted(items, key=lambda x: x.importance_score, reverse=True)
         seen_keys: Set[Tuple[str, str, str]] = set()
         seen_primary_urls: Set[str] = set()
+        prior_verified = set(existing_verified_urls or set())
         payload: List[Dict[str, Any]] = []
 
         for item in ordered_items:
@@ -276,6 +278,17 @@ class AinewsSupabaseClient:
             if item_urls and all(u in seen_primary_urls for u in item_urls):
                 logger.info(
                     "Skipped duplicate-URL item '%s' (all source URLs already covered in batch).",
+                    row["cluster_slug"],
+                )
+                continue
+            if (
+                row.get("status") == "verified"
+                and prior_verified
+                and item_urls
+                and all(u in prior_verified for u in item_urls)
+            ):
+                logger.info(
+                    "Skipped cross-day duplicate verified item '%s' (all URLs already published).",
                     row["cluster_slug"],
                 )
                 continue
@@ -355,6 +368,36 @@ class AinewsSupabaseClient:
         except Exception as exc:
             logger.error("Failed recording pipeline_runs metadata: %s", exc)
 
+    def fetch_existing_campaign_summaries(
+        self,
+        days: int = 60,
+        limit: int = 200,
+    ) -> List[Dict[str, Any]]:
+        """
+        Loads recent campaign metadata (`campaign_slug`, `provider`, `event_type`,
+        `title_th`, `published_at`, `starts_at`, `ends_at`, `reset_at`) for semantic dedup.
+        """
+        cutoff_iso = (datetime.now(timezone.utc) - timedelta(days=days)).isoformat()
+        try:
+            resp = (
+                self.client.table("token_campaigns")
+                .select(
+                    "campaign_slug, provider, event_type, title_th, "
+                    "published_at, starts_at, ends_at, reset_at, source_urls"
+                )
+                .gte("published_at", cutoff_iso)
+                .order("published_at", desc=True)
+                .limit(limit)
+                .execute()
+            )
+            return list(resp.data or [])
+        except Exception as exc:
+            logger.warning(
+                "Could not query public.token_campaigns summaries (run supabase/campaigns_schema.sql if missing): %s",
+                exc,
+            )
+            return []
+
     def fetch_existing_campaign_context(
         self,
         days: int = 60,
@@ -367,34 +410,20 @@ class AinewsSupabaseClient:
         """
         seen_urls: Set[str] = set()
         seen_slugs: Set[str] = set()
-        cutoff_iso = (datetime.now(timezone.utc) - timedelta(days=days)).isoformat()
-        try:
-            resp = (
-                self.client.table("token_campaigns")
-                .select("campaign_slug, source_urls")
-                .gte("published_at", cutoff_iso)
-                .order("published_at", desc=True)
-                .limit(limit)
-                .execute()
-            )
-            for row in resp.data or []:
-                slug = str(row.get("campaign_slug") or "").strip()
-                if slug:
-                    seen_slugs.add(slug)
-                for src in row.get("source_urls") or []:
-                    raw_url = src.get("url") if isinstance(src, dict) else None
-                    if raw_url:
-                        seen_urls.add(canonicalize_url(str(raw_url)))
-            logger.info(
-                "Loaded campaign dedup context: %d slug(s), %d URL(s).",
-                len(seen_slugs),
-                len(seen_urls),
-            )
-        except Exception as exc:
-            logger.warning(
-                "Could not query public.token_campaigns (run supabase/campaigns_schema.sql if missing): %s",
-                exc,
-            )
+        rows = self.fetch_existing_campaign_summaries(days=days, limit=limit)
+        for row in rows:
+            slug = str(row.get("campaign_slug") or "").strip()
+            if slug:
+                seen_slugs.add(slug)
+            for src in row.get("source_urls") or []:
+                raw_url = src.get("url") if isinstance(src, dict) else None
+                if raw_url:
+                    seen_urls.add(canonicalize_url(str(raw_url)))
+        logger.info(
+            "Loaded campaign dedup context: %d slug(s), %d URL(s).",
+            len(seen_slugs),
+            len(seen_urls),
+        )
         return seen_urls, seen_slugs
 
     def upsert_token_campaigns(self, items: List[TokenCampaignItem]) -> int:

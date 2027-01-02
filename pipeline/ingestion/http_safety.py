@@ -6,11 +6,13 @@ from __future__ import annotations
 
 import ipaddress
 import logging
+import re
 import socket
 from typing import Dict, Optional, Sequence, Tuple
 from urllib.parse import urljoin, urlparse
 
 import httpx
+from bs4 import BeautifulSoup
 
 from pipeline.sources import OFFICIAL_DOMAIN_SUFFIXES
 
@@ -214,3 +216,63 @@ def safe_stream_get(
 
     logger.warning("Exceeded max redirects (%d) for URL: %s", max_redirects, url)
     return None
+
+
+def fetch_readable_article_text(
+    url: str,
+    *,
+    user_agent: str,
+    timeout_seconds: float = 10.0,
+    max_bytes: int = 1_500_000,
+    max_chars: int = 3500,
+) -> Optional[str]:
+    """
+    SSRF-hardened HTML body extractor for thin-source official blogs, press articles,
+    and external links referenced by Hacker News / campaigns.
+    Extracts readable text from <article>/<main> paragraphs (skipping nav/footer/script).
+    """
+    if not validate_public_http_url(url, resolve_dns=False):
+        return None
+    headers = {
+        "User-Agent": user_agent,
+        "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
+        "Accept-Language": "en-US,en;q=0.9,th;q=0.8",
+    }
+    try:
+        fetched = safe_stream_get(
+            url,
+            headers=headers,
+            timeout_seconds=timeout_seconds,
+            max_bytes=max_bytes,
+            max_redirects=3,
+            allowed_content_types=("text/html", "application/xhtml+xml"),
+        )
+        if not fetched:
+            return None
+        _, html_bytes = fetched
+        soup = BeautifulSoup(html_bytes, "html.parser")
+        for tag in soup(["script", "style", "noscript", "nav", "footer", "aside", "header", "svg", "form"]):
+            tag.decompose()
+
+        container = soup.find("article") or soup.find("main") or soup.body or soup
+        blocks: list[str] = []
+        seen_blocks: set[str] = set()
+        for el in container.find_all(["h1", "h2", "h3", "p", "li"]):
+            txt = re.sub(r"\s+", " ", el.get_text(" ", strip=True)).strip()
+            if len(txt) < 30 or txt in seen_blocks:
+                continue
+            seen_blocks.add(txt)
+            blocks.append(txt)
+            if sum(len(b) for b in blocks) >= max_chars + 400:
+                break
+
+        if not blocks:
+            return None
+        joined = " ".join(blocks)
+        joined = re.sub(r"\s+", " ", joined).strip()
+        if len(joined) > max_chars:
+            joined = joined[:max_chars].rsplit(" ", 1)[0] + "..."
+        return joined
+    except Exception as exc:
+        logger.debug("Thin-source article fetch failed for %s: %s", url, exc)
+        return None

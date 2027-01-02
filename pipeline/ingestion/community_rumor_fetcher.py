@@ -21,6 +21,7 @@ import httpx
 
 from pipeline.config import ICT_TZ, UTC_TZ, PipelineConfig
 from pipeline.ingestion.http_safety import (
+    fetch_readable_article_text,
     is_official_domain,
     safe_stream_get,
     validate_public_http_url,
@@ -62,8 +63,41 @@ def _clean_text(text: str, max_chars: int = 2400) -> str:
     return cleaned
 
 
+# Official support/status/public-research/personal-essay hosts that are NOT community rumors
+_NON_RUMOR_HOST_EXACT = frozenset(
+    {
+        "support.claude.com",
+        "support.openai.com",
+        "epoch.ai",
+        "simonwillison.net",
+    }
+)
+_NON_RUMOR_URL_PREFIXES = (
+    "github.com/facebookresearch/",
+)
+_SHOW_HN_PREFIX_RE = re.compile(r"^\s*show\s+hn\s*:", re.IGNORECASE)
+
+
 def _is_official_url(url: str) -> bool:
     return is_official_domain(url)
+
+
+def _is_non_rumor_community_link(url: str, title: str, has_rumor_signal: bool) -> bool:
+    if not url:
+        return False
+    if _is_official_url(url):
+        return True
+    parsed = urlparse(url.strip())
+    host = (parsed.hostname or "").lower().removeprefix("www.")
+    path = (parsed.path or "").lower()
+    if host in _NON_RUMOR_HOST_EXACT or host.startswith("status."):
+        return True
+    host_path = f"{host}{path}"
+    if any(host_path.startswith(prefix) for prefix in _NON_RUMOR_URL_PREFIXES):
+        return True
+    if _SHOW_HN_PREFIX_RE.match(title or "") and not has_rumor_signal:
+        return True
+    return False
 
 
 def _fetch_hacker_news_rumors(
@@ -127,13 +161,13 @@ def _fetch_hacker_news_rumors(
                     if not title or not AI_ENTITY_REGEX.search(combined_text):
                         continue
 
-                    # Exclude direct official lab blogs (they belong strictly in Pipe 1 Verified)
-                    if ext_url and _is_official_url(ext_url):
-                        continue
-
                     points = int(hit.get("points") or 0)
                     comments = int(hit.get("num_comments") or 0)
                     has_rumor_signal = bool(RUMOR_SIGNAL_REGEX.search(combined_text))
+
+                    # Exclude official lab/support/status/essay/non-rumor Show HN links from Rumor Radar
+                    if ext_url and _is_non_rumor_community_link(ext_url, title, has_rumor_signal):
+                        continue
 
                     # Accept explicit rumor/leak signals OR high-heat community discussions
                     if not has_rumor_signal and (points < 60 or comments < 30):
@@ -235,6 +269,8 @@ def _fetch_lobsters_ai_community(
 
             summary = _clean_text(str(entry.get("summary") or ""), max_chars=1800)
             has_rumor_signal = bool(RUMOR_SIGNAL_REGEX.search(f"{title} {summary}"))
+            if ext_link and _is_non_rumor_community_link(ext_link, title, has_rumor_signal):
+                continue
 
             extra_links: List[SourceUrlItem] = []
             if (
@@ -310,6 +346,32 @@ def fetch_rumor_community_items(
         len(ranked),
         config.max_rumor_items,
     )
+
+    # Enrich top 6 selected rumor items with snippets from linked external articles
+    rumor_enriched = 0
+    rumor_fetches = 0
+    for idx, item in enumerate(selected):
+        if rumor_fetches >= 6:
+            break
+        if len(item.raw_content or "") >= 450 or not item.extra_source_urls:
+            continue
+        ext_url = item.extra_source_urls[0].url
+        if not ext_url or "news.ycombinator.com" in ext_url.lower():
+            continue
+        rumor_fetches += 1
+        snippet = fetch_readable_article_text(
+            ext_url,
+            user_agent=config.http_user_agent,
+            timeout_seconds=10.0,
+            max_chars=1800,
+        )
+        if snippet and len(snippet) >= 120:
+            selected[idx] = item.model_copy(
+                update={"raw_content": f"{item.raw_content} | External article excerpt: {snippet}"}
+            )
+            rumor_enriched += 1
+    if rumor_fetches:
+        logger.info("Rumor external-article enrichment upgraded %d / %d top rumors.", rumor_enriched, rumor_fetches)
 
     if config.enable_og_image_fetch and selected:
         selected = enrich_missing_images_with_og(

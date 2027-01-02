@@ -20,6 +20,9 @@ interface HeaderProps {
   showOnlyBookmarked: boolean;
   onToggleShowOnlyBookmarked: () => void;
   onGoHome: () => void;
+  isCampaignsTab?: boolean;
+  activeCampaignCount?: number;
+  archivedCampaignCount?: number;
 }
 
 export const Header: React.FC<HeaderProps> = ({
@@ -39,6 +42,9 @@ export const Header: React.FC<HeaderProps> = ({
   showOnlyBookmarked,
   onToggleShowOnlyBookmarked,
   onGoHome,
+  isCampaignsTab = false,
+  activeCampaignCount = 0,
+  archivedCampaignCount = 0,
 }) => {
   const totalVisible = visibleVerifiedCount + visibleRumorCount;
 
@@ -99,7 +105,19 @@ export const Header: React.FC<HeaderProps> = ({
               />
             ) : (
               <span className="hidden md:inline tabular-nums">
-                {isFilteredSummary ? (
+                {isCampaignsTab ? (
+                  <>
+                    กำลังมีผล/รอ{' '}
+                    <strong className="text-verified font-semibold">
+                      {activeCampaignCount}
+                    </strong>
+                    <span className="mx-1.5 text-rule-strong">·</span>
+                    ประวัติ{' '}
+                    <strong className="text-ink-primary font-semibold">
+                      {archivedCampaignCount}
+                    </strong>
+                  </>
+                ) : isFilteredSummary ? (
                   <>
                     กำลังแสดง{' '}
                     <strong className="text-ink-primary font-semibold">
@@ -206,7 +224,7 @@ export const Header: React.FC<HeaderProps> = ({
                     type="button"
                     aria-pressed={active}
                     onClick={() => onChangeFontScale(scale)}
-                    className={`h-11 sm:h-6 min-w-[28px] sm:min-w-0 px-1.5 sm:px-2 sm:rounded text-[11px] font-semibold transition-colors ${
+                    className={`h-11 sm:h-6 min-w-[34px] min-[375px]:min-w-[38px] sm:min-w-0 px-1.5 sm:px-2 sm:rounded text-[11px] font-semibold transition-colors ${
                       active
                         ? 'bg-ink-primary text-canvas'
                         : 'text-ink-muted hover:text-ink-primary'

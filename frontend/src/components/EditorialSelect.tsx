@@ -17,6 +17,7 @@ interface EditorialSelectProps {
   overrideDisplayLabel?: string;
   footerNote?: string;
   disabled?: boolean;
+  muted?: boolean;
   className?: string;
 }
 
@@ -35,6 +36,7 @@ export const EditorialSelect: React.FC<EditorialSelectProps> = ({
   overrideDisplayLabel,
   footerNote,
   disabled = false,
+  muted = false,
   className = '',
 }) => {
   const [open, setOpen] = useState(false);
@@ -105,6 +107,8 @@ export const EditorialSelect: React.FC<EditorialSelectProps> = ({
             ? 'border-rule bg-subtle/60 text-ink-muted cursor-not-allowed'
             : open
             ? 'border-editorial bg-surface text-ink-primary'
+            : muted
+            ? 'border-rule bg-surface text-ink-secondary hover:border-rule-strong'
             : 'border-rule bg-surface text-ink-primary hover:border-rule-strong'
         }`}
       >
@@ -129,7 +133,7 @@ export const EditorialSelect: React.FC<EditorialSelectProps> = ({
           id={listId}
           role="listbox"
           aria-label={ariaLabel}
-          className="absolute left-0 right-0 sm:min-w-[270px] mt-1.5 z-40 max-h-72 overflow-y-auto rounded-lg border border-rule-strong bg-surface shadow-lg py-1 editorial-scroll"
+          className="absolute left-0 sm:right-auto min-w-[min(320px,calc(100vw-24px))] sm:min-w-[300px] mt-1.5 z-50 max-h-72 overflow-y-auto rounded-lg border border-rule-strong bg-surface shadow-xl py-1 editorial-scroll"
         >
           {options.map((opt) => {
             const isSelected = opt.value === value;

@@ -165,10 +165,55 @@ export function formatThaiDateTimeCE(isoString?: string | null): string {
   return formatThaiDateCE(isoString);
 }
 
+/**
+ * Formats an ISO timestamp into deterministic Thailand Time (Asia/Bangkok, ICT UTC+7)
+ * WITHOUT trailing "ICT" (for use inside boxes already labeled `เวลาไทย (ICT · UTC+7)`).
+ */
+export function formatThaiTimeClockCE(isoString?: string | null): string {
+  if (!isoString) return '—';
+  const ms = parseTimestamp(isoString);
+  if (!ms) return '—';
+  try {
+    const parts = new Intl.DateTimeFormat('en-GB', {
+      timeZone: 'Asia/Bangkok',
+      calendar: 'gregory',
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit',
+      hour: '2-digit',
+      minute: '2-digit',
+      hourCycle: 'h23',
+    }).formatToParts(new Date(ms));
+    const y = Number(parts.find((p) => p.type === 'year')?.value);
+    const mIdx = Number(parts.find((p) => p.type === 'month')?.value) - 1;
+    const d = Number(parts.find((p) => p.type === 'day')?.value);
+    const hh = parts.find((p) => p.type === 'hour')?.value ?? '00';
+    const mm = parts.find((p) => p.type === 'minute')?.value ?? '00';
+    const monthLabel = THAI_SHORT_MONTHS[mIdx];
+    if (monthLabel && Number.isFinite(y) && Number.isFinite(d)) {
+      return `${d} ${monthLabel} ${y} · ${hh}:${mm} น.`;
+    }
+  } catch {
+    // Fallback below
+  }
+  return formatThaiDateCE(isoString);
+}
+
 export interface CampaignLiveStatus {
-  key: 'active' | 'recent_reset' | 'upcoming' | 'expired' | 'info';
+  key: 'active' | 'upcoming' | 'upcoming_reset' | 'reset_done' | 'expired';
   label: string;
   remainingLabel?: string;
+  isArchived: boolean;
+  campaignSubStatus?: {
+    isActive: boolean;
+    label: string;
+    remainingLabel?: string;
+  };
+  resetSubStatus?: {
+    isUpcoming: boolean;
+    label: string;
+    remainingLabel?: string;
+  };
 }
 
 function formatThaiDuration(diffMs: number): string {
@@ -187,51 +232,117 @@ function formatThaiDuration(diffMs: number): string {
 
 /**
  * Computes real-time Thai campaign / reset status relative to current wall-clock time.
+ * Strictly separates active/upcoming items (`isArchived: false`) from already-reset
+ * or expired items (`isArchived: true`).
  */
 export function getCampaignLiveStatus(
   item: Pick<
     TokenCampaignItem,
     'event_type' | 'starts_at' | 'ends_at' | 'reset_at' | 'published_at'
   >,
-  nowMs: number = Date.now()
+  nowMs: number = Date.now(),
+  filterMode: CampaignTypeFilter = 'all'
 ): CampaignLiveStatus {
   const startMs = parseTimestamp(item.starts_at ?? undefined);
   const endMs = parseTimestamp(item.ends_at ?? undefined);
   const resetMs = parseTimestamp(item.reset_at ?? undefined);
   const pubMs = parseTimestamp(item.published_at);
 
-  if (endMs && endMs < nowMs) {
-    return { key: 'expired', label: 'สิ้นสุดแล้ว' };
-  }
-  if (startMs && startMs > nowMs) {
-    return {
-      key: 'upcoming',
-      label: 'กำลังจะเริ่ม',
-      remainingLabel: formatThaiDuration(startMs - nowMs).replace('เหลืออีก', 'เริ่มใน'),
-    };
-  }
-  if (endMs && endMs >= nowMs) {
-    return {
-      key: 'active',
-      label: 'กำลังมีผล',
-      remainingLabel: formatThaiDuration(endMs - nowMs),
-    };
-  }
-
-  const refResetMs = resetMs || pubMs;
-  if (item.event_type === 'token_reset' || item.event_type === 'both') {
-    const ageDays = refResetMs ? (nowMs - refResetMs) / 86_400_000 : 999;
-    if (ageDays <= 14) {
-      return { key: 'recent_reset', label: 'เพิ่งรีเซ็ต' };
+  const computeCampaignPart = (): {
+    key: 'active' | 'upcoming' | 'expired';
+    isActive: boolean;
+    label: string;
+    remainingLabel?: string;
+  } => {
+    if (endMs && endMs < nowMs) {
+      return { key: 'expired', isActive: false, label: 'หมดเวลาแล้ว' };
     }
-    return { key: 'expired', label: 'ประกาศย้อนหลัง' };
+    if (startMs && startMs > nowMs) {
+      return {
+        key: 'upcoming',
+        isActive: true,
+        label: 'กำลังจะเริ่ม',
+        remainingLabel: formatThaiDuration(startMs - nowMs).replace('เหลืออีก', 'เริ่มใน'),
+      };
+    }
+    if (endMs && endMs >= nowMs) {
+      return {
+        key: 'active',
+        isActive: true,
+        label: 'กำลังมีผล',
+        remainingLabel: formatThaiDuration(endMs - nowMs),
+      };
+    }
+    const ageDays = pubMs ? (nowMs - pubMs) / 86_400_000 : 999;
+    if (ageDays <= 14) {
+      return { key: 'active', isActive: true, label: 'กำลังมีผล' };
+    }
+    return { key: 'expired', isActive: false, label: 'หมดเวลาแล้ว' };
+  };
+
+  const computeResetPart = (): {
+    isUpcoming: boolean;
+    label: string;
+    remainingLabel?: string;
+  } => {
+    if (resetMs && resetMs > nowMs) {
+      return {
+        isUpcoming: true,
+        label: 'รอรีเซ็ต',
+        remainingLabel: formatThaiDuration(resetMs - nowMs).replace('เหลืออีก', 'ในอีก'),
+      };
+    }
+    return {
+      isUpcoming: false,
+      label: 'รีเซ็ตแล้ว',
+    };
+  };
+
+  if (item.event_type === 'token_reset') {
+    const r = computeResetPart();
+    return {
+      key: r.isUpcoming ? 'upcoming_reset' : 'reset_done',
+      label: r.label,
+      remainingLabel: r.remainingLabel,
+      isArchived: !r.isUpcoming,
+      resetSubStatus: r,
+    };
   }
 
-  const ageDays = pubMs ? (nowMs - pubMs) / 86_400_000 : 999;
-  if (ageDays <= 14) {
-    return { key: 'active', label: 'แคมเปญล่าสุด' };
+  if (item.event_type === 'campaign') {
+    const c = computeCampaignPart();
+    return {
+      key: c.key,
+      label: c.label,
+      remainingLabel: c.remainingLabel,
+      isArchived: !c.isActive,
+      campaignSubStatus: c,
+    };
   }
-  return { key: 'info', label: 'ประกาศย้อนหลัง' };
+
+  // event_type === 'both': track campaign and reset independently
+  const c = computeCampaignPart();
+  const r = computeResetPart();
+  if (filterMode === 'token_reset') {
+    return {
+      key: r.isUpcoming ? 'upcoming_reset' : 'reset_done',
+      label: r.label,
+      remainingLabel: r.remainingLabel,
+      isArchived: !r.isUpcoming,
+      campaignSubStatus: c,
+      resetSubStatus: r,
+    };
+  }
+
+  const anyActive = c.isActive || r.isUpcoming;
+  return {
+    key: c.isActive ? c.key : r.isUpcoming ? 'upcoming_reset' : 'expired',
+    label: c.isActive ? c.label : r.isUpcoming ? r.label : 'หมดเวลาแล้ว',
+    remainingLabel: c.isActive ? c.remainingLabel : r.remainingLabel,
+    isArchived: !anyActive,
+    campaignSubStatus: c,
+    resetSubStatus: r,
+  };
 }
 
 /**
@@ -383,9 +494,9 @@ export function getNewsTrustInfo(item: NewsItem): TrustBadgeInfo {
   ].join(' ');
   const mentionsPreprint = PREPRINT_TEXT_RE.test(fullTextScan);
 
-  // Research preprints (by URL or explicit preprint/ArXiv text without official lab announcement)
-  // consistently receive an explicit un-peer-reviewed preprint badge across cards & reader modal.
-  if (!hasLabOfficialAnnouncement && (hasPreprintUrl || mentionsPreprint)) {
+  // Only classify as ArXiv preprint when source actually links to a preprint repository
+  // (or has zero source URLs and explicitly cites ArXiv), never mislabeling TechCrunch/press articles.
+  if (!hasLabOfficialAnnouncement && (hasPreprintUrl || (item.source_urls.length === 0 && mentionsPreprint))) {
     return {
       tier: 'preprint',
       shortLabel: 'พรีปรินต์ ArXiv · ยังไม่ผ่าน Peer Review',
@@ -722,7 +833,7 @@ export function parseUrlState(search: string, defaultViewMode: ViewMode): UrlVie
     rawCompany && VALID_COMPANIES.has(rawCompany) ? rawCompany : 'ALL';
 
   const q = params.get('q') ?? '';
-  const saved = params.get('saved') === '1';
+  const saved = tab === 'campaigns_resets' ? false : params.get('saved') === '1';
 
   const rawNews = (params.get('news') ?? '').trim();
   const newsSlug = /^[a-z0-9-]+$/i.test(rawNews) ? rawNews : null;
@@ -746,18 +857,18 @@ export function parseUrlState(search: string, defaultViewMode: ViewMode): UrlVie
 export function buildUrlFromState(
   state: UrlViewState,
   latestDay: string,
-  latestWeek: string
+  _latestWeek: string
 ): string {
   const params = new URLSearchParams();
 
-  if (state.saved) {
+  if (state.saved && state.tab !== 'campaigns_resets') {
     params.set('saved', '1');
-  } else {
+  } else if (state.tab !== 'campaigns_resets') {
     if (state.viewMode === 'all') {
       params.set('mode', 'all');
     } else if (state.viewMode === 'weekly') {
       params.set('mode', 'weekly');
-      if (state.week && state.week !== latestWeek) {
+      if (state.week) {
         params.set('week', state.week);
       }
       if (state.cycle !== 'all') {

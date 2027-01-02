@@ -23,14 +23,21 @@ from pipeline.config import PROJECT_ROOT, PipelineConfig
 from pipeline.ingestion.deduplicator import canonicalize_url
 from pipeline.ingestion.http_safety import is_official_domain
 from pipeline.prompts import (
+    PLAIN_SUMMARY_PREFIX,
     PriorPublishedTopic,
+    _META_FEED_CONFESSION_RE,
+    _PUBLIC_RELEASE_CLAIM_TH_RE,
     build_stage2_message_params,
+    has_foreign_script,
+    has_public_release_evidence,
     parse_and_audit_stage2,
+    thai_char_ratio,
 )
 from pipeline.schemas import (
     BatchType,
     SourceUrlItem,
     Stage1ClusterItem,
+    Stage2EditorialOutput,
     Stage2NewsItem,
 )
 
@@ -39,11 +46,18 @@ logger = logging.getLogger(__name__)
 _COMMUNITY_DISCUSSION_HOSTS = frozenset(
     {"news.ycombinator.com", "lobste.rs", "reddit.com", "old.reddit.com"}
 )
+_MAX_CLUSTERS_PER_STAGE2_CALL = 6
+_MAX_ARXIV_CLUSTERS_PER_RUN = 6
+_MAX_RUMOR_CLUSTERS_PER_RUN = 8
 
 
 def _is_community_thread_url(url: str) -> bool:
     host = (urlparse(url).hostname or "").lower().removeprefix("www.")
     return host in _COMMUNITY_DISCUSSION_HOSTS or host.endswith(".reddit.com")
+
+
+def _is_arxiv_cluster(cluster: Stage1ClusterItem) -> bool:
+    return any("arxiv.org" in (s.url or "").lower() for s in (cluster.source_urls or []))
 
 
 def _strip_accidental_markdown(text: str) -> str:
@@ -52,6 +66,130 @@ def _strip_accidental_markdown(text: str) -> str:
     cleaned = re.sub(r"__([^_\n]+)__", r"\1", cleaned)
     cleaned = re.sub(r"`([^`\n]+)`", r"\1", cleaned)
     return cleaned.strip()
+
+
+def _fix_inverted_speed_phrases(text: str) -> str:
+    """Replaces literal 'เร็ว 0.XX เท่า' (<1.0x latency inverted into speed) with accurate Thai."""
+    return re.sub(
+        r"เร็ว\s+(0\.\d+)\s*เท่า",
+        r"ลดเวลาประมวลผลเหลือ \1 เท่า",
+        text,
+    )
+
+
+def _select_and_chunk_stage1_clusters(
+    clusters: List[Stage1ClusterItem],
+    max_per_call: int = _MAX_CLUSTERS_PER_STAGE2_CALL,
+    max_arxiv: int = _MAX_ARXIV_CLUSTERS_PER_RUN,
+    max_rumors: int = _MAX_RUMOR_CLUSTERS_PER_RUN,
+) -> List[List[Stage1ClusterItem]]:
+    """
+    Caps ArXiv preprints & rumors and splits Stage 1 clusters into small <=6-cluster chunks
+    so Stage 2 stays sharp, avoids batch fatigue, and prevents cross-item hallucination contagion.
+    """
+    non_arxiv_verified = [
+        c for c in clusters if c.status == "verified" and not _is_arxiv_cluster(c)
+    ]
+    arxiv_verified = [
+        c for c in clusters if c.status == "verified" and _is_arxiv_cluster(c)
+    ][:max_arxiv]
+    rumor_clusters = [c for c in clusters if c.status == "rumor"][:max_rumors]
+
+    ordered = non_arxiv_verified + arxiv_verified + rumor_clusters
+    if not ordered:
+        return []
+    return [ordered[i : i + max_per_call] for i in range(0, len(ordered), max_per_call)]
+
+
+def _sanitize_stage2_item_text(
+    item: Stage2NewsItem,
+    matched_clusters: List[Stage1ClusterItem],
+) -> Stage2NewsItem:
+    """Applies deterministic cleanup (Markdown, inverted speed, meta-confessions, fabricated ArXiv releases)."""
+    clean_title = _fix_inverted_speed_phrases(_strip_accidental_markdown(item.title_th))
+    clean_tldr = _fix_inverted_speed_phrases(_strip_accidental_markdown(item.tldr_th))
+    clean_bullets = [
+        _fix_inverted_speed_phrases(_strip_accidental_markdown(b))
+        for b in item.summary_bullets
+    ]
+    clean_facts = [
+        kf.model_copy(
+            update={
+                "label": _strip_accidental_markdown(kf.label),
+                "value": _fix_inverted_speed_phrases(_strip_accidental_markdown(kf.value)),
+            }
+        )
+        for kf in item.key_facts
+        if not _META_FEED_CONFESSION_RE.search(f"{kf.label} {kf.value}")
+    ]
+
+    # Strip fabricated public code/model release claims on ArXiv papers lacking Stage 1 evidence
+    if (
+        item.status == "verified"
+        and item.category == "benchmarks_testing"
+        and matched_clusters
+        and not any(has_public_release_evidence(c) for c in matched_clusters)
+    ):
+        clean_tldr = re.sub(
+            r"\s*(?:ทั้งนี้)?โค้ดและ(?:โมเดล|การลงทะเบียน|ข้อมูล)?ทั้งหมดเปิดเผยสาธารณะ[^。\n]*",
+            "",
+            clean_tldr,
+        ).strip()
+        filtered_bullets: List[str] = []
+        for b in clean_bullets:
+            if (
+                b.startswith("การเปิดเผยโค้ดและข้อจำกัดการทดลอง:")
+                and _PUBLIC_RELEASE_CLAIM_TH_RE.search(b)
+                and len(b) < 200
+            ):
+                logger.warning(
+                    "[Stage2-CodeGate] Dropping fabricated code-release stub on '%s': %s",
+                    item.cluster_slug,
+                    b,
+                )
+                continue
+            b_clean = re.sub(
+                r"\s*(?:ทั้งนี้)?โค้ดและ(?:โมเดล|การลงทะเบียน|ข้อมูล)?ทั้งหมดเปิดเผยสาธารณะ[^。\n]*",
+                "",
+                b,
+            ).strip()
+            filtered_bullets.append(b_clean)
+        if len(filtered_bullets) >= 3:
+            clean_bullets = filtered_bullets
+
+    # Drop tiny stub bullets (<65 char body) except mandatory 1-sentence plain summary
+    pruned_bullets: List[str] = []
+    for b in clean_bullets:
+        if b.startswith(PLAIN_SUMMARY_PREFIX):
+            pruned_bullets.append(b)
+            continue
+        colon_idx = b.find(":")
+        body = b[colon_idx + 1 :].strip() if colon_idx != -1 else b
+        if len(body) < 65:
+            continue
+        pruned_bullets.append(b)
+    if len(pruned_bullets) >= 3:
+        clean_bullets = pruned_bullets
+
+    return item.model_copy(
+        update={
+            "title_th": clean_title,
+            "tldr_th": clean_tldr,
+            "summary_bullets": clean_bullets,
+            "key_facts": clean_facts,
+        }
+    )
+
+
+def _item_has_foreign_script(item: Stage2NewsItem) -> bool:
+    texts = [
+        item.title_th,
+        item.tldr_th,
+        *(kf.label for kf in item.key_facts),
+        *(kf.value for kf in item.key_facts),
+        *item.summary_bullets,
+    ]
+    return any(has_foreign_script(t) for t in texts)
 
 
 def run_stage2_opus(
@@ -91,52 +229,99 @@ def run_stage2_opus(
             except Exception:
                 continue
 
-    params = build_stage2_message_params(
-        week_id=week_id,
-        batch_type=batch_type,
-        stage1_clusters=stage1_clusters,
-        window_start_ict=window_start_ict,
-        window_end_ict=window_end_ict,
-        prior_published_topics=prior_topics,
-        model=config.stage2_model,
-        max_tokens=48000,
-        thinking_budget_tokens=config.stage2_thinking_budget,
-        enable_cache=False,
+    chunks = _select_and_chunk_stage1_clusters(stage1_clusters)
+    if not chunks:
+        logger.warning("[%s] No eligible clusters after capping. Skipping Stage 2.", stage_label)
+        return [], [], BatchExecutionResult()
+
+    requests: List[Dict[str, Any]] = []
+    for idx, chunk_clusters in enumerate(chunks, start=1):
+        params = build_stage2_message_params(
+            week_id=week_id,
+            batch_type=batch_type,
+            stage1_clusters=chunk_clusters,
+            window_start_ict=window_start_ict,
+            window_end_ict=window_end_ict,
+            prior_published_topics=prior_topics,
+            model=config.stage2_model,
+            max_tokens=48000,
+            thinking_budget_tokens=config.stage2_thinking_budget,
+            enable_cache=False,
+        )
+        custom_id = f"stage2-{week_id}-{batch_type}-c{idx}"
+        requests.append({"custom_id": custom_id, "params": params})
+
+    logger.info(
+        "[%s] Splitting %d Stage 1 clusters into %d chunk(s) (max %d/chunk, arxiv_cap=%d).",
+        stage_label,
+        sum(len(c) for c in chunks),
+        len(chunks),
+        _MAX_CLUSTERS_PER_STAGE2_CALL,
+        _MAX_ARXIV_CLUSTERS_PER_RUN,
     )
 
-    custom_id = f"stage2-{week_id}-{batch_type}"
     exec_result = runner.execute_batch_with_fallback(
-        requests=[{"custom_id": custom_id, "params": params}],
+        requests=requests,
         timeout_seconds=config.batch_stage2_timeout_seconds,
         poll_interval_seconds=config.batch_poll_interval_seconds,
         stage_label=stage_label,
     )
 
-    raw_output = exec_result.outputs.get(custom_id, "")
-    if not raw_output:
-        raise RuntimeError(f"[{stage_label}] Received empty output from AI provider API.")
+    all_raw_outputs: List[str] = []
+    merged_items: List[Stage2NewsItem] = []
+    merged_superseded: List[str] = []
+    all_audits_ok = True
+
+    for idx, (req, chunk_clusters) in enumerate(zip(requests, chunks), start=1):
+        cid = req["custom_id"]
+        raw_output = exec_result.outputs.get(cid, "")
+        if not raw_output:
+            logger.warning("[%s] Empty output for chunk %s.", stage_label, cid)
+            continue
+        all_raw_outputs.append(raw_output)
+        try:
+            chunk_validated, chunk_audit = parse_and_audit_stage2(
+                raw_output,
+                chunk_clusters,
+                expected_week_id=week_id,
+                expected_batch_type=batch_type,
+            )
+        except Exception as parse_exc:
+            logger.warning("[%s] Failed parsing chunk %s: %s", stage_label, cid, parse_exc)
+            all_audits_ok = False
+            continue
+
+        if chunk_audit.warnings:
+            for w in chunk_audit.warnings:
+                logger.warning("[Stage2-Audit:%s] WARN: %s", cid, w)
+        if not chunk_audit.is_valid:
+            all_audits_ok = False
+            for e in chunk_audit.errors:
+                logger.warning("[Stage2-Audit:%s] ERROR (applying code-gates): %s", cid, e)
+
+        merged_items.extend(chunk_validated.items)
+        merged_superseded.extend(chunk_validated.superseded_rumor_slugs)
+
+    if not all_raw_outputs:
+        raise RuntimeError(f"[{stage_label}] Received empty output from AI provider API across all chunks.")
 
     # Save raw paid Stage 2 output immediately to gitignored pipeline/data/
     try:
         dump_dir = PROJECT_ROOT / "pipeline" / "data"
         dump_dir.mkdir(parents=True, exist_ok=True)
-        (dump_dir / "last_stage2_raw.json").write_text(raw_output, encoding="utf-8")
+        (dump_dir / "last_stage2_raw.json").write_text(
+            "\n\n---CHUNK---\n\n".join(all_raw_outputs), encoding="utf-8"
+        )
     except Exception:
         pass
 
-    validated, audit = parse_and_audit_stage2(
-        raw_output,
-        stage1_clusters,
-        expected_week_id=week_id,
-        expected_batch_type=batch_type,
+    validated = Stage2EditorialOutput(
+        week_id=week_id,
+        batch_type=batch_type,
+        items=merged_items,
+        superseded_rumor_slugs=list(dict.fromkeys(merged_superseded)),
     )
-
-    if audit.warnings:
-        for w in audit.warnings:
-            logger.warning("[Stage2-Audit] WARN: %s", w)
-    if not audit.is_valid:
-        for e in audit.errors:
-            logger.warning("[Stage2-Audit] ERROR (applying deterministic code-gates): %s", e)
+    audit_ok = all_audits_ok
 
     # Whitelists from Stage 1 for strict provenance & status-isolated code-gating
     valid_images_by_status: Dict[str, Dict[str, Optional[str]]] = {
@@ -144,12 +329,14 @@ def run_stage2_opus(
         "rumor": {},
     }
     url_to_statuses: Dict[str, Set[str]] = {}
+    url_to_clusters: Dict[str, List[Stage1ClusterItem]] = {}
     rumor_companion_articles: Dict[str, List[SourceUrlItem]] = {}
     for c in stage1_clusters:
         if c.image_url:
             valid_images_by_status[c.status][c.image_url] = c.image_credit
         for src in c.source_urls:
             url_to_statuses.setdefault(src.url, set()).add(c.status)
+            url_to_clusters.setdefault(src.url, []).append(c)
         if c.status == "rumor" and len(c.source_urls) >= 2:
             ext_articles = [s for s in c.source_urls if not _is_community_thread_url(s.url)]
             if ext_articles:
@@ -246,25 +433,12 @@ def run_stage2_opus(
         )
         enforced_category = None if item.status == "rumor" else item.category
 
-        # Clean any accidental markdown tokens so UI plain-text rendering stays pristine
-        clean_title = _strip_accidental_markdown(item.title_th)
-        clean_tldr = _strip_accidental_markdown(item.tldr_th)
-        clean_bullets = [_strip_accidental_markdown(b) for b in item.summary_bullets]
-        clean_facts = [
-            kf.model_copy(
-                update={
-                    "label": _strip_accidental_markdown(kf.label),
-                    "value": _strip_accidental_markdown(kf.value),
-                }
-            )
-            for kf in item.key_facts
-        ]
+        # Collect matching Stage 1 clusters for provenance-based hallucination checks
+        matched_s1_clusters: List[Stage1ClusterItem] = []
+        for src in clean_sources:
+            matched_s1_clusters.extend(url_to_clusters.get(src.url, []))
 
-        seen_slugs.add(candidate_slug)
-        if item.status == "rumor":
-            kept_rumors += 1
-
-        final_items.append(
+        sanitized_item = _sanitize_stage2_item_text(
             item.model_copy(
                 update={
                     "cluster_slug": candidate_slug,
@@ -272,13 +446,32 @@ def run_stage2_opus(
                     "image_url": safe_image_url,
                     "image_credit": safe_image_credit,
                     "source_urls": clean_sources,
-                    "title_th": clean_title,
-                    "tldr_th": clean_tldr,
-                    "summary_bullets": clean_bullets,
-                    "key_facts": clean_facts,
                 }
-            )
+            ),
+            matched_s1_clusters,
         )
+
+        # Hard language-purity gates: drop CJK/Cyrillic leaks or English-only headlines
+        if _item_has_foreign_script(sanitized_item):
+            logger.error(
+                "[Stage2-CodeGate] Dropping '%s' due to leaked CJK/Cyrillic script characters.",
+                candidate_slug,
+            )
+            continue
+        if thai_char_ratio(sanitized_item.title_th) < 0.12:
+            logger.error(
+                "[Stage2-CodeGate] Dropping '%s' due to non-Thai headline (ratio=%.2f): %s",
+                candidate_slug,
+                thai_char_ratio(sanitized_item.title_th),
+                sanitized_item.title_th[:100],
+            )
+            continue
+
+        seen_slugs.add(candidate_slug)
+        if item.status == "rumor":
+            kept_rumors += 1
+
+        final_items.append(sanitized_item)
 
     # Quadruple-locked deterministic gate for superseded rumor graduation:
     # 1) Only when today's batch emits verified items
@@ -365,7 +558,7 @@ def run_stage2_opus(
         exec_result.input_tokens,
         exec_result.output_tokens,
         exec_result.used_fallback,
-        audit.is_valid,
+        audit_ok,
     )
     return final_items, validated_superseded_rumors, exec_result
 

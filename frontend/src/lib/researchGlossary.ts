@@ -161,11 +161,211 @@ export const RESEARCH_GLOSSARY: GlossaryEntry[] = [
   },
   {
     id: 'distillation',
-    term: 'Distillation (การกลั่นความรู้)',
+    term: 'Distillation / Distilled (การกลั่นความรู้)',
     explanationTh:
-      'การถ่ายทอดความสามารถจากโมเดลขนาดใหญ่ไปฝึกสอนโมเดลขนาดเล็กให้ทำงานได้ใกล้เคียงกันแต่ต้นทุนต่ำกว่า',
-    pattern: /\b(?:knowledge\s+)?distillation\b/i,
+      'การถ่ายทอดความสามารถจากโมเดลขนาดใหญ่ไปฝึกสอนโมเดลขนาดเล็กให้ทำงานได้ใกล้เคียงกันแต่กินสเปกน้อยลงและเร็วขึ้น',
+    pattern: /\b(?:knowledge\s+)?distill(?:ation|ed)\b/i,
+    priority: 9,
+  },
+  {
+    id: 'perplexity',
+    term: 'Perplexity',
+    explanationTh:
+      'คะแนนวัดความ "ลังเล" ของโมเดลเวลาทายคำถัดไป ยิ่งค่าต่ำแปลว่าโมเดลทำนายภาษาได้แม่นยำขึ้น แต่ไม่ได้การันตีว่าจะไม่ทำพลาดในงานจริง',
+    pattern: /\bperplexity\b/i,
+    priority: 9,
+  },
+  {
+    id: 'throughput',
+    term: 'Throughput',
+    explanationTh:
+      'ปริมาณงานหรือจำนวนคำ (Tokens) ที่โมเดลสามารถประมวลผลผลิตออกมาได้ต่อวินาที ยิ่งสูงยิ่งรองรับผู้ใช้พร้อมกันได้มากขึ้น',
+    pattern: /\bthroughput\b/i,
+    priority: 8,
+  },
+  {
+    id: 'latency',
+    term: 'Latency (เวลาแฝง)',
+    explanationTh:
+      'ระยะเวลาที่ผู้ใช้ต้องรอตั้งแต่ส่งคำถามจนโมเดลประมวลผลเสร็จหรือเริ่มตอบ ยิ่งค่าน้อยยิ่งตอบสนองไว',
+    pattern: /\blatency\b/i,
+    priority: 8,
+  },
+  {
+    id: 'non-inferiority',
+    term: 'Non-Inferiority',
+    explanationTh:
+      'การทดสอบทางสถิติเพื่อพิสูจน์ว่าโมเดลใหม่หรือโมเดลที่เล็กกว่าทำงานได้ไม่แย่ไปกว่าโมเดลตั้งต้นเกินขอบเขตที่ยอมรับได้',
+    pattern: /\bnon[- ]?inferiority\b/i,
+    priority: 10,
+  },
+  {
+    id: 'provenance',
+    term: 'Provenance (การตรวจสอบแหล่งที่มา)',
+    explanationTh:
+      'บันทึกหลักฐานที่มาของข้อมูล โมเดล หรือโค้ดแต่ละขั้นตอน เพื่อตรวจสอบย้อนกลับได้จริงและป้องกันการปลอมแปลง',
+    pattern: /\bprovenance\b/i,
+    priority: 9,
+  },
+  {
+    id: 'beam-search',
+    term: 'Beam Search',
+    explanationTh:
+      'เทคนิคการค้นหาคำตอบที่เก็บตัวเลือกที่เป็นไปได้หลายเส้นทางพร้อมกัน แล้วเลือกเส้นทางที่มีความน่าจะเป็นรวมดีที่สุด',
+    pattern: /\bbeam\s+search\b/i,
+    priority: 9,
+  },
+  {
+    id: 'self-play',
+    term: 'Self-Play',
+    explanationTh:
+      'การฝึก AI โดยให้โมเดลแข่งขันหรือฝึกแก้โจทย์กับตัวเองซ้ำๆ เพื่อพัฒนาทักษะการวางแผนโดยไม่ต้องใช้ข้อมูลที่มนุษย์ทำเฉลยไว้ทั้งหมด',
+    pattern: /\bself[- ]?play\b/i,
+    priority: 9,
+  },
+  {
+    id: 'belief-state',
+    term: 'Belief State',
+    explanationTh:
+      'การประมาณความน่าจะเป็นของข้อมูลที่มองไม่เห็น (เช่น ไพ่ในมือคู่แข่ง) เพื่อช่วยตัดสินใจในสถานการณ์ที่ข้อมูลไม่สมบูรณ์',
+    pattern: /\bbelief\s+states?\b/i,
+    priority: 9,
+  },
+  {
+    id: 'cryo-em',
+    term: 'Cryo-EM',
+    explanationTh:
+      'กล้องจุลทรรศน์อิเล็กตรอนแบบแช่แข็งที่ใช้ถ่ายภาพโครงสร้างโปรตีนและโมเลกุล 3 มิติระดับอะตอมเพื่องานวิจัยชีววิทยาและการแพทย์',
+    pattern: /\bcryo[- ]?em\b/i,
+    priority: 9,
+  },
+  {
+    id: 'macro-f1',
+    term: 'F1 / Macro F1',
+    explanationTh:
+      'คะแนนรวมความสมดุลระหว่างความแม่นยำและความครบถ้วนของการทาย (Macro F1 ให้น้ำหนักทุกหมวดเท่ากันแม้หมวดนั้นมีตัวอย่างน้อย)',
+    pattern: /\b(?:macro\s+)?(?:unsafe\s+)?f1\b/i,
+    priority: 8,
+  },
+  {
+    id: 'zero-few-shot',
+    term: 'Zero-Shot / Few-Shot',
+    explanationTh:
+      'การสั่งให้ AI ทำงานใหม่ทันทีโดยไม่ให้ตัวอย่างเลย (Zero-Shot) หรือให้ดูตัวอย่างเพียงเล็กน้อยก่อนเริ่มทำจริง (Few-Shot)',
+    pattern: /\b(?:zero|few)[- ]?shot\b/i,
     priority: 7,
+  },
+  {
+    id: 'fine-tuning-lora',
+    term: 'Fine-Tuning / LoRA',
+    explanationTh:
+      'การนำโมเดลที่ฝึกไว้แล้วมาสอนเพิ่มเติมด้วยข้อมูลเฉพาะทาง (LoRA ช่วยปรับเพียงชิ้นส่วนขนาดเล็กเพื่อประหยัดต้นทุนการ์ดจอ)',
+    pattern: /\b(?:fine[- ]?tun(?:e|ed|ing)|lora|qlora)\b/i,
+    priority: 7,
+  },
+  {
+    id: 'rag',
+    term: 'RAG',
+    explanationTh:
+      'เทคนิคให้ AI ค้นหาข้อมูลล่าสุดจากฐานเอกสารจริงก่อนนำมาประกอบการตอบคำถาม เพื่อลดอาการแต่งข้อมูลเอง',
+    pattern: /\brag\b|\bretrieval[- ]augmented\s+generation\b/i,
+    priority: 7,
+  },
+  {
+    id: 'chain-of-thought',
+    term: 'Chain-of-Thought (CoT)',
+    explanationTh:
+      'การให้โมเดลเขียนขั้นตอนการคิดวิเคราะห์ทีละขั้นก่อนสรุปคำตอบสุดท้าย ช่วยเพิ่มความแม่นยำในโจทย์ตรรกะและคณิตศาสตร์',
+    pattern: /\bchain[- ]of[- ]thought\b/i,
+    priority: 7,
+  },
+  {
+    id: 'guardrail',
+    term: 'Guardrail (รั้วกำกับความปลอดภัย)',
+    explanationTh:
+      'กฎหรือระบบคัดกรองที่คอยบล็อกคำสั่งอันตราย ข้อมูลรั่วไหล หรือพฤติกรรมที่ไม่พึงประสงค์ของ AI ก่อนส่งผลลัพธ์ออกสู่ผู้ใช้',
+    pattern: /\bguardrails?\b/i,
+    priority: 7,
+  },
+  {
+    id: 'embedding',
+    term: 'Embedding',
+    explanationTh:
+      'การแปลงข้อความหรือภาพเป็นชุดตัวเลขที่แทนความหมาย เพื่อให้คอมพิวเตอร์ค้นหาความคล้ายคลึงกันได้รวดเร็ว',
+    pattern: /\bembeddings?\b/i,
+    priority: 7,
+  },
+  {
+    id: 'multimodal',
+    term: 'Multimodal',
+    explanationTh:
+      'ความสามารถของโมเดลที่เข้าใจและประมวลผลข้อมูลได้หลายรูปแบบพร้อมกัน เช่น ข้อความ รูปภาพ เสียง และวิดีโอ',
+    pattern: /\bmultimodal\b/i,
+    priority: 6,
+  },
+  {
+    id: 'synthetic-data',
+    term: 'Synthetic Data (ข้อมูลสังเคราะห์)',
+    explanationTh:
+      'ข้อมูลที่ใช้ AI หรือโปรแกรมจำลองสร้างขึ้นมาแทนข้อมูลจริง เพื่อใช้ฝึกสอนหรือทดสอบระบบเมื่อข้อมูลจริงหายากหรือติดข้อจำกัดความเป็นส่วนตัว',
+    pattern: /\bsynthetic\s+data\b/i,
+    priority: 7,
+  },
+  {
+    id: 'reward-model',
+    term: 'Reward Model',
+    explanationTh:
+      'โมเดลผู้ตัดสินที่ใช้ให้คะแนนว่าคำตอบใดของ AI ดีและตรงความต้องการมากกว่า เพื่อนำไปป้อนให้ระบบเรียนรู้ปรับปรุงตัวเอง',
+    pattern: /\breward\s+models?\b/i,
+    priority: 8,
+  },
+  {
+    id: 'calibration',
+    term: 'Calibration (การเทียบความมั่นใจ)',
+    explanationTh:
+      'ความสอดคล้องระหว่างระดับความมั่นใจที่โมเดลรายงานกับโอกาสที่คำตอบจะถูกต้องจริง (เช่น มั่นใจ 80% ก็ควรตอบถูกจริงราว 80%)',
+    pattern: /\bcalibrat(?:ed|ion)\b/i,
+    priority: 8,
+  },
+  {
+    id: 'out-of-distribution',
+    term: 'Out-of-Distribution (OOD)',
+    explanationTh:
+      'ข้อมูลหรือสถานการณ์ใหม่ที่ต่างไปจากชุดข้อมูลตอนฝึกสอน มักเป็นจุดที่โมเดล AI เกิดข้อผิดพลาดได้ง่าย',
+    pattern: /\bout[- ]of[- ]distribution\b|\bood\b/i,
+    priority: 8,
+  },
+  {
+    id: 'post-hoc-verifier',
+    term: 'Post-Hoc Verification',
+    explanationTh:
+      'การตรวจสอบความถูกต้องของคำตอบอีกครั้งหลังจากโมเดลสร้างคำตอบเสร็จแล้ว เพื่อจับข้อผิดพลาดก่อนส่งให้ผู้ใช้',
+    pattern: /\bpost[- ]?hoc\b|\bverifiers?\b/i,
+    priority: 8,
+  },
+  {
+    id: 'mcp',
+    term: 'MCP (Model Context Protocol)',
+    explanationTh:
+      'มาตรฐานกลางสำหรับเชื่อมต่อ AI Agent เข้ากับฐานข้อมูล เครื่องมือ และบริการภายนอกโดยไม่ต้องเขียนตัวเชื่อมแยกทีละระบบ',
+    pattern: /\bmcp\b|\bmodel\s+context\s+protocol\b/i,
+    priority: 8,
+  },
+  {
+    id: 'pareto',
+    term: 'Pareto Frontier',
+    explanationTh:
+      'เส้นขอบของทางเลือกที่ดีที่สุดในการแลกเปลี่ยนระหว่างสองเป้าหมาย เช่น ความเร็วกับความแม่นยำ ซึ่งไม่มีจุดใดดีขึ้นได้อีกโดยไม่เสียอีกด้าน',
+    pattern: /\bpareto\b/i,
+    priority: 9,
+  },
+  {
+    id: 'inference',
+    term: 'Inference',
+    explanationTh:
+      'ขั้นตอนการนำโมเดล AI ที่ฝึกสอนเสร็จแล้วมารันใช้งานจริงเพื่อตอบคำถามหรือวิเคราะห์ข้อมูล',
+    pattern: /\binference\b/i,
+    priority: 5,
   },
   {
     id: 'prefill-decode',

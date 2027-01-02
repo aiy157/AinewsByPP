@@ -57,16 +57,29 @@ export const TabNavigation: React.FC<TabNavigationProps> = ({
     navRef.current?.scrollBy({ left: delta, behavior: 'smooth' });
   };
 
+  // Ensure deep-linked or selected tab scrolls cleanly into view on narrow screens
+  useEffect(() => {
+    const nav = navRef.current;
+    if (!nav) return;
+    const activeEl = nav.querySelector('[aria-current="page"]') as HTMLElement | null;
+    if (!activeEl) return;
+    try {
+      activeEl.scrollIntoView({ behavior: 'smooth', block: 'nearest', inline: 'center' });
+    } catch {
+      // Fallback for environments lacking smooth scrollIntoView
+    }
+  }, [activeTab]);
+
   return (
     <div className="relative bg-surface border-b border-rule">
       <nav
         ref={navRef}
         onScroll={updateScrollCue}
         aria-label="หมวดหมู่ข่าว"
-        className="max-w-7xl mx-auto px-3 sm:px-6 lg:px-8 flex items-center justify-between gap-2 md:gap-4 overflow-x-auto no-scrollbar"
+        className="max-w-7xl mx-auto px-3 sm:px-6 lg:px-8 flex items-center justify-between gap-1.5 md:gap-2.5 lg:gap-3 overflow-x-auto no-scrollbar"
       >
         {/* Left: Verified Editorial Beats */}
-        <div className="flex items-center gap-0.5 md:gap-1 lg:gap-1.5 shrink-0">
+        <div className="flex items-center gap-0.5 lg:gap-1 shrink-0">
           {VERIFIED_TABS.map((tab) => {
             const isActive = activeTab === tab.id;
             const tabCount = counts[tab.id] ?? 0;
@@ -78,7 +91,7 @@ export const TabNavigation: React.FC<TabNavigationProps> = ({
                 title={tabTooltip}
                 aria-current={isActive ? 'page' : undefined}
                 onClick={() => onSelectTab(tab.id)}
-                className={`relative h-12 px-2.5 lg:px-3.5 inline-flex items-center gap-1.5 lg:gap-2 text-[13px] lg:text-sm whitespace-nowrap transition-colors ${
+                className={`relative h-12 px-2 lg:px-2.5 xl:px-3 inline-flex items-center gap-1 lg:gap-1.5 text-[13px] xl:text-sm whitespace-nowrap transition-colors ${
                   isActive
                     ? 'font-bold text-ink-primary'
                     : 'font-medium text-ink-secondary hover:text-ink-primary'
@@ -120,13 +133,13 @@ export const TabNavigation: React.FC<TabNavigationProps> = ({
               {`ตัวเลขแท็บ = ${countScopeNote}`}
             </span>
           )}
-          <div className="flex items-center pl-2.5 lg:pl-3 border-l border-rule shrink-0">
+          <div className="flex items-center pl-2 lg:pl-2.5 border-l border-rule shrink-0">
             <button
               type="button"
-              title={`แคมเปญ & รีเซ็ต Token: ${counts.campaigns_resets ?? 0} รายการ (รวมทั้งหมดไม่แยกวัน)`}
+              title={`แคมเปญ & รีเซ็ต Token: กำลังมีผล/รอรีเซ็ต ${counts.campaigns_resets ?? 0} รายการ`}
               aria-current={isCampaignActive ? 'page' : undefined}
               onClick={() => onSelectTab('campaigns_resets')}
-              className={`relative h-12 px-2 lg:px-3 inline-flex items-center gap-1.5 text-[13px] lg:text-sm whitespace-nowrap transition-colors ${
+              className={`relative h-12 px-2 lg:px-2.5 inline-flex items-center gap-1.5 text-[13px] xl:text-sm whitespace-nowrap transition-colors ${
                 isCampaignActive
                   ? 'font-bold text-verified'
                   : 'font-semibold text-verified/85 hover:text-verified'
@@ -149,13 +162,13 @@ export const TabNavigation: React.FC<TabNavigationProps> = ({
               )}
             </button>
           </div>
-          <div className="flex items-center pl-2 lg:pl-2.5 border-l border-rule shrink-0">
+          <div className="flex items-center pl-2 border-l border-rule shrink-0">
             <button
               type="button"
               title={`Rumor Radar: ${counts.rumor_radar ?? 0} ประเด็น (${countScopeNote})`}
               aria-current={isRumorActive ? 'page' : undefined}
               onClick={() => onSelectTab('rumor_radar')}
-              className={`relative h-12 px-2 lg:px-3 inline-flex items-center gap-1.5 lg:gap-2 text-[13px] lg:text-sm whitespace-nowrap transition-colors ${
+              className={`relative h-12 px-2 lg:px-2.5 inline-flex items-center gap-1 lg:gap-1.5 text-[13px] xl:text-sm whitespace-nowrap transition-colors ${
                 isRumorActive
                   ? 'font-bold text-rumor'
                   : 'font-semibold text-rumor/85 hover:text-rumor'
@@ -188,7 +201,7 @@ export const TabNavigation: React.FC<TabNavigationProps> = ({
             type="button"
             onClick={() => handleScrollBy(-200)}
             aria-label="เลื่อนดูหมวดหมู่ก่อนหน้า"
-            className="inline-flex items-center justify-center w-8 h-8 rounded-full border border-rule bg-surface/95 text-ink-secondary shadow-sm hover:text-ink-primary active:scale-95 transition-[color,transform]"
+            className="inline-flex items-center justify-center w-11 h-11 sm:w-9 sm:h-9 rounded-full border border-rule bg-surface/95 text-ink-secondary shadow-sm hover:text-ink-primary active:scale-95 transition-[color,transform]"
           >
             <ChevronLeft className="w-4 h-4" />
           </button>
@@ -201,7 +214,7 @@ export const TabNavigation: React.FC<TabNavigationProps> = ({
             type="button"
             onClick={() => handleScrollBy(200)}
             aria-label="เลื่อนดูหมวดหมู่ถัดไป"
-            className="inline-flex items-center justify-center w-8 h-8 rounded-full border border-rule bg-surface/95 text-ink-secondary shadow-sm hover:text-ink-primary active:scale-95 transition-[color,transform]"
+            className="inline-flex items-center justify-center w-11 h-11 sm:w-9 sm:h-9 rounded-full border border-rule bg-surface/95 text-ink-secondary shadow-sm hover:text-ink-primary active:scale-95 transition-[color,transform]"
           >
             <ChevronRight className="w-4 h-4" />
           </button>

@@ -71,7 +71,7 @@ Ainews/
 │   ├── config.py                      # .env loader, AI_PROVIDER switch & Asia/Bangkok (UTC+7) 28h windowing
 │   ├── schemas.py                     # Pydantic contracts + per-item ICT week/cycle derivation
 │   ├── sources.py                     # Curated 15 RSS feeds & allowed_link_domains registry
-│   ├── prompts.py                     # Cacheable v2.4.2 prompts, XML sandboxing, plain-Thai research takeaways & Gates 1–2
+│   ├── prompts.py                     # Cacheable v2.5.0 prompts, language-purity & anti-hallucination Gates 1–2
 │   ├── main.py                        # Pipeline orchestrator (--dry-run, --provider, --batch-type, --lookback-hours, --window-start-ict/--window-end-ict, --skip-run-audit)
 │   ├── backfill_days.py               # Chronological ICT day-by-day historical backfill runner (--start-date, --end-date, --dry-run)
 │   ├── sync_campaigns.py              # Standalone AI token reset & campaign tracker CLI (--lookback-days, --dry-run)
@@ -80,7 +80,7 @@ Ainews/
 │   │   ├── http_safety.py             # SSRF DNS/IP/redirect guard, 5MB stream cap & domain allowlist
 │   │   ├── rss_fetcher.py             # Pipe 1: Verified RSS ingestion + "[ลือ]" press-rumor routing
 │   │   ├── community_rumor_fetcher.py # Pipe 2: HN Algolia + Lobste.rs + companion external links
-│   │   ├── campaign_fetcher.py        # Free multi-source token reset & promo signal fetcher (Google News RSS, TestingCatalog, Copilot Changelog, HN)
+│   │   ├── campaign_fetcher.py        # Free multi-source token reset & promo fetcher (rumor/recap reject, fuzzy dedup)
 │   │   ├── reddit_fetcher.py          # Optional official Reddit OAuth2 integration
 │   │   ├── image_extractor.py         # 3-Tier zero-cost external image extractor
 │   │   └── deduplicator.py            # Canonical URL dedup & strict verified/rumor stream isolation
@@ -88,9 +88,9 @@ Ainews/
 │   │   ├── batch_client.py            # LLMRunner protocol, factory & Anthropic Message Batches + Option 3B Fallback
 │   │   ├── openai_compat_client.py    # OpenAI-compatible runner (Adaption Labs SSE streaming, /models resolver, <think> strip)
 │   │   ├── list_models.py             # Zero-cost CLI to inspect live provider model IDs & check resolution
-│   │   ├── campaign_extractor.py      # Thai token reset & campaign extractor with ICT (UTC+7) conversion
+│   │   ├── campaign_extractor.py      # Thai campaign (start/end) & reset (announced reset time) ICT extractor + dedup
 │   │   ├── stage1_haiku.py            # Stage 1 chunking, Gate 1 & companion extra_source_urls preservation
-│   │   └── stage2_opus.py             # Stage 2 Thai editorial synthesis, Gate 2 & URL+semantic rumor graduation
+│   │   └── stage2_opus.py             # Stage 2 chunked (<=6/call, ArXiv cap 6) editor, language-purity & release-claim gates
 │   └── db/
 │       ├── supabase_client.py         # 7d verified + 30d active rumor dedup context, idempotent upsert & audit log
 │       ├── backfill_rumor_sources.py  # Safe dry-run/apply HN Algolia article backfill & confirmed-rumor audit
@@ -165,7 +165,7 @@ python -m venv .venv
 ```bash
 cd frontend
 npm install
-npm test            # Run automated QA regression suite (6 suites / 15 invariants)
+npm test            # Run automated QA regression suite (10 suites)
 npx tsc --noEmit    # Strict TypeScript check
 npm run dev         # Local dev server at http://localhost:5173
 npm run build       # Production build into frontend/dist

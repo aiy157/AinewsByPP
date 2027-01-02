@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   Clock,
   ExternalLink,
@@ -8,11 +8,12 @@ import {
   Sparkles,
   Newspaper,
   Inbox,
+  Archive,
 } from 'lucide-react';
-import { CampaignTypeFilter, TokenCampaignItem } from '../types/news';
+import { CampaignTypeFilter, SourceUrlItem, TokenCampaignItem } from '../types/news';
 import {
   formatThaiDateCE,
-  formatThaiDateTimeCE,
+  formatThaiTimeClockCE,
   getCampaignLiveStatus,
 } from '../lib/editorialUtils';
 import { getSafeExternalUrl } from '../lib/urlSafety';
@@ -27,17 +28,66 @@ interface CampaignsViewProps {
   fontScale: FontScale;
 }
 
-const TYPE_OPTIONS: Array<{ id: CampaignTypeFilter; label: string }> = [
-  { id: 'all', label: 'ดูทั้งสอง' },
-  { id: 'token_reset', label: 'รีเซ็ต Token' },
-  { id: 'campaign', label: 'แคมเปญ & โปรฯ' },
+const TYPE_OPTIONS: Array<{ id: CampaignTypeFilter; label: string; shortLabel: string }> = [
+  { id: 'all', label: 'ดูทั้งสอง', shortLabel: 'ทั้งหมด' },
+  { id: 'token_reset', label: 'รีเซ็ต Token', shortLabel: 'รีเซ็ต' },
+  { id: 'campaign', label: 'แคมเปญ & โปรฯ', shortLabel: 'แคมเปญ' },
 ];
 
-const BODY_SCALE_CLASS: Record<FontScale, string> = {
-  normal: 'text-[13.5px]',
-  large: 'text-[15px]',
-  xlarge: 'text-[16px]',
+const HEADLINE_SCALE_CLASS: Record<FontScale, string> = {
+  normal: 'text-[15.5px] sm:text-[17px]',
+  large: 'text-[17px] sm:text-[18.5px]',
+  xlarge: 'text-[18.5px] sm:text-[20px]',
 };
+
+const BODY_SCALE_CLASS: Record<FontScale, string> = {
+  normal: 'text-[13.5px] leading-[1.78]',
+  large: 'text-[15px] leading-[1.82]',
+  xlarge: 'text-[16.5px] leading-[1.86]',
+};
+
+const TIME_SCALE_CLASS: Record<FontScale, string> = {
+  normal: 'text-xs sm:text-[13px]',
+  large: 'text-[13.5px] sm:text-sm',
+  xlarge: 'text-sm sm:text-[15px]',
+};
+
+function matchesTypeFilter(item: TokenCampaignItem, filter: CampaignTypeFilter): boolean {
+  if (filter === 'token_reset') {
+    return item.event_type === 'token_reset' || item.event_type === 'both';
+  }
+  if (filter === 'campaign') {
+    return item.event_type === 'campaign' || item.event_type === 'both';
+  }
+  return true;
+}
+
+function stripRedundantIctLabel(text: string): string {
+  return text
+    .replace(/\s*\((?:เวลาไทย(?:\s*ICT)?|ICT(?:\s*·?\s*UTC\+7)?)\)/gi, '')
+    .replace(/\s{2,}/g, ' ')
+    .trim();
+}
+
+function deduplicateSources(sources: SourceUrlItem[]): Array<SourceUrlItem & { safeUrl: string }> {
+  const seenUrls = new Set<string>();
+  const seenTitles = new Set<string>();
+  const result: Array<SourceUrlItem & { safeUrl: string }> = [];
+  for (const src of sources) {
+    const safeUrl = getSafeExternalUrl(src.url);
+    if (!safeUrl || seenUrls.has(safeUrl)) continue;
+    const normTitle = (src.title || '')
+      .toLowerCase()
+      .replace(/[^a-z0-9ก-๛]+/g, ' ')
+      .trim()
+      .slice(0, 60);
+    if (normTitle && seenTitles.has(normTitle)) continue;
+    seenUrls.add(safeUrl);
+    if (normTitle) seenTitles.add(normTitle);
+    result.push({ ...src, safeUrl });
+  }
+  return result;
+}
 
 export const CampaignsView: React.FC<CampaignsViewProps> = ({
   campaigns,
@@ -48,95 +98,117 @@ export const CampaignsView: React.FC<CampaignsViewProps> = ({
   fontScale,
 }) => {
   const [selectedProvider, setSelectedProvider] = useState<string>('ALL');
-  const [showExpired, setShowExpired] = useState<boolean>(true);
+  // Strictly separate active/upcoming items (default) from already-reset/expired history
+  const [statusTab, setStatusTab] = useState<'active' | 'archived'>('active');
 
   const enriched = useMemo(() => {
     const nowMs = Date.now();
     return campaigns.map((item) => ({
       item,
-      live: getCampaignLiveStatus(item, nowMs),
+      live: getCampaignLiveStatus(item, nowMs, typeFilter),
     }));
-  }, [campaigns]);
+  }, [campaigns, typeFilter]);
 
-  // 3-way filter counts (`both` appears in both token_reset and campaign)
+  // Counts for the 2-way active vs archived separation (scoped to active typeFilter)
+  const { activeCount, archivedCount } = useMemo(() => {
+    let act = 0;
+    let arc = 0;
+    for (const { item, live } of enriched) {
+      if (!matchesTypeFilter(item, typeFilter)) continue;
+      if (live.isArchived) arc += 1;
+      else act += 1;
+    }
+    return { activeCount: act, archivedCount: arc };
+  }, [enriched, typeFilter]);
+
+  // 3-way type counts scoped to the current statusTab so numbers always match visible cards
   const typeCounts = useMemo(() => {
+    let all = 0;
     let tokenReset = 0;
     let campaign = 0;
-    for (const { item } of enriched) {
-      if (item.event_type === 'token_reset' || item.event_type === 'both') {
+    const nowMs = Date.now();
+    for (const item of campaigns) {
+      const statusAll = getCampaignLiveStatus(item, nowMs, 'all');
+      const statusReset = getCampaignLiveStatus(item, nowMs, 'token_reset');
+      const wantArchived = statusTab === 'archived';
+      if (statusAll.isArchived === wantArchived) {
+        all += 1;
+        if (item.event_type === 'campaign' || item.event_type === 'both') {
+          campaign += 1;
+        }
+      }
+      if (
+        (item.event_type === 'token_reset' || item.event_type === 'both') &&
+        statusReset.isArchived === wantArchived
+      ) {
         tokenReset += 1;
       }
-      if (item.event_type === 'campaign' || item.event_type === 'both') {
-        campaign += 1;
-      }
     }
-    return {
-      all: enriched.length,
-      token_reset: tokenReset,
-      campaign,
-    };
-  }, [enriched]);
+    return { all, token_reset: tokenReset, campaign };
+  }, [campaigns, statusTab]);
+
+  // Items matching BOTH typeFilter AND statusTab (used for dynamic provider chips)
+  const scopedByTypeAndStatus = useMemo(() => {
+    const wantArchived = statusTab === 'archived';
+    return enriched.filter(
+      ({ item, live }) =>
+        matchesTypeFilter(item, typeFilter) && live.isArchived === wantArchived
+    );
+  }, [enriched, typeFilter, statusTab]);
 
   const providers = useMemo(() => {
     const countMap = new Map<string, number>();
-    for (const { item } of enriched) {
+    for (const { item } of scopedByTypeAndStatus) {
       countMap.set(item.provider, (countMap.get(item.provider) ?? 0) + 1);
     }
     return Array.from(countMap.entries()).sort((a, b) => b[1] - a[1]);
-  }, [enriched]);
+  }, [scopedByTypeAndStatus]);
+
+  // Auto-reset provider filter if current provider disappears after switching tab/type
+  useEffect(() => {
+    if (
+      selectedProvider !== 'ALL' &&
+      !providers.some(([prov]) => prov === selectedProvider)
+    ) {
+      setSelectedProvider('ALL');
+    }
+  }, [providers, selectedProvider]);
 
   const filtered = useMemo(() => {
-    const list = enriched.filter(({ item, live }) => {
-      if (typeFilter === 'token_reset') {
-        if (item.event_type !== 'token_reset' && item.event_type !== 'both') {
-          return false;
-        }
-      } else if (typeFilter === 'campaign') {
-        if (item.event_type !== 'campaign' && item.event_type !== 'both') {
-          return false;
-        }
-      }
-      if (selectedProvider !== 'ALL' && item.provider !== selectedProvider) {
-        return false;
-      }
-      if (!showExpired && live.key === 'expired') {
-        return false;
-      }
-      return true;
-    });
+    const list = scopedByTypeAndStatus.filter(
+      ({ item }) => selectedProvider === 'ALL' || item.provider === selectedProvider
+    );
 
-    // Prioritize active/upcoming/recent_reset items first, then newest published_at
     const rank: Record<string, number> = {
       active: 0,
-      recent_reset: 1,
+      upcoming_reset: 1,
       upcoming: 2,
-      info: 3,
+      reset_done: 3,
       expired: 4,
     };
     return list.sort((a, b) => {
       const rDiff = (rank[a.live.key] ?? 9) - (rank[b.live.key] ?? 9);
       if (rDiff !== 0) return rDiff;
-      return Date.parse(b.item.published_at) - Date.parse(a.item.published_at);
+      const aRef = Date.parse(a.item.reset_at || a.item.ends_at || a.item.published_at);
+      const bRef = Date.parse(b.item.reset_at || b.item.ends_at || b.item.published_at);
+      return bRef - aRef;
     });
-  }, [enriched, typeFilter, selectedProvider, showExpired]);
+  }, [scopedByTypeAndStatus, selectedProvider]);
 
   return (
-    <section aria-label="แคมเปญและการรีเซ็ต Token" className="space-y-5">
-      {/* Header */}
-      <div className="pb-3.5 border-b-2 border-verified/50 flex flex-col sm:flex-row sm:items-end justify-between gap-2">
-        <div className="space-y-1">
+    <section aria-label="แคมเปญและการรีเซ็ต Token" className="space-y-3.5 sm:space-y-5">
+      {/* Compact Header */}
+      <div className="pb-2.5 sm:pb-3.5 border-b-2 border-verified/50 flex flex-col sm:flex-row sm:items-end justify-between gap-1.5 sm:gap-2">
+        <div className="space-y-0.5 sm:space-y-1">
           <div className="flex items-center gap-2 text-verified">
-            <RefreshCw className="w-5 h-5 shrink-0" />
-            <h2 className="font-heading text-xl sm:text-2xl font-bold text-ink-primary">
+            <RefreshCw className="w-4 h-4 sm:w-5 sm:h-5 shrink-0" />
+            <h2 className="font-heading text-lg sm:text-2xl font-bold text-ink-primary">
               แคมเปญ & รีเซ็ต Token ทุกค่าย AI
             </h2>
           </div>
-          <p className="text-xs sm:text-sm text-ink-secondary">
-            รวมประกาศรีเซ็ตโควตาก่อนหมดสัปดาห์ โบนัสใช้เพิ่ม 2x และเครดิตฟรีจากทุกค่าย — แปลงเป็น{' '}
-            <strong className="text-ink-primary font-semibold">
-              เวลาไทย (Asia/Bangkok · UTC+7)
-            </strong>{' '}
-            ทั้งหมด
+          <p className="text-xs sm:text-sm text-ink-secondary leading-snug">
+            แคมเปญแสดง <strong className="text-ink-primary font-semibold">เวลาเริ่ม–สิ้นสุด</strong> · รีเซ็ตแสดง{' '}
+            <strong className="text-ink-primary font-semibold">เวลารีเซ็ต</strong> (เวลาไทย UTC+7)
           </p>
         </div>
         <span className="inline-flex items-center gap-1.5 text-xs font-medium text-ink-muted shrink-0">
@@ -145,12 +217,12 @@ export const CampaignsView: React.FC<CampaignsViewProps> = ({
         </span>
       </div>
 
-      {/* Controls: 3-Way Type Filter + Status Filter + Provider Pills */}
-      <div className="pb-3.5 border-b border-rule space-y-3">
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
-          {/* Primary 3-way filter */}
+      {/* Controls: Active/Archived Split + 3-Way Type Filter + Dynamic Provider Pills */}
+      <div className="pb-3 border-b border-rule space-y-2.5 sm:space-y-3">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 sm:gap-2.5">
+          {/* Primary 3-way type filter (`grid-cols-3` avoids broken 2-row wrap on 360px/375px) */}
           <div
-            className="inline-flex flex-wrap sm:flex-nowrap min-h-[44px] sm:min-h-0 sm:h-9 p-0 sm:p-0.5 rounded-md bg-subtle border border-rule self-start overflow-hidden"
+            className="grid grid-cols-3 w-full sm:w-auto sm:inline-flex min-h-[44px] sm:min-h-0 sm:h-9 p-0 sm:p-0.5 rounded-md bg-subtle border border-rule overflow-hidden"
             role="group"
             aria-label="กรองประเภทแคมเปญหรือการรีเซ็ต Token"
           >
@@ -162,15 +234,16 @@ export const CampaignsView: React.FC<CampaignsViewProps> = ({
                   type="button"
                   aria-pressed={active}
                   onClick={() => onTypeFilterChange(opt.id)}
-                  className={`h-11 sm:h-full px-3 text-xs sm:rounded transition-colors whitespace-nowrap inline-flex items-center gap-1.5 ${
+                  className={`h-11 sm:h-full px-1.5 sm:px-3 text-[11.5px] sm:text-xs sm:rounded transition-colors whitespace-nowrap inline-flex items-center justify-center gap-1 ${
                     active
                       ? 'bg-ink-primary text-canvas font-semibold shadow-sm'
                       : 'text-ink-secondary hover:text-ink-primary font-medium'
                   }`}
                 >
-                  {opt.id === 'token_reset' && <RefreshCw className="w-3 h-3 shrink-0" />}
-                  {opt.id === 'campaign' && <Gift className="w-3 h-3 shrink-0" />}
-                  <span>{opt.label}</span>
+                  {opt.id === 'token_reset' && <RefreshCw className="w-3 h-3 shrink-0 hidden sm:inline" />}
+                  {opt.id === 'campaign' && <Gift className="w-3 h-3 shrink-0 hidden sm:inline" />}
+                  <span className="sm:hidden">{opt.shortLabel}</span>
+                  <span className="hidden sm:inline">{opt.label}</span>
                   {!loading && (
                     <span className="tabular-nums opacity-80">
                       {typeCounts[opt.id]}
@@ -181,41 +254,48 @@ export const CampaignsView: React.FC<CampaignsViewProps> = ({
             })}
           </div>
 
-          {/* Active-only vs All toggle */}
+          {/* Strict Separation: Active/Upcoming vs Already-Reset/Expired */}
           <div
-            className="inline-flex min-h-[44px] sm:min-h-0 sm:h-9 p-0 sm:p-0.5 rounded-md bg-subtle border border-rule self-start overflow-hidden"
+            className="grid grid-cols-2 w-full sm:w-auto sm:inline-flex min-h-[44px] sm:min-h-0 sm:h-9 p-0 sm:p-0.5 rounded-md bg-subtle border border-rule overflow-hidden"
             role="group"
-            aria-label="กรองสถานะแคมเปญ"
+            aria-label="แยกสถานะกำลังมีผลออกจากรายการที่รีเซ็ตหรือหมดเวลาแล้ว"
           >
             <button
               type="button"
-              aria-pressed={!showExpired}
-              onClick={() => setShowExpired(false)}
-              className={`h-11 sm:h-full px-3 text-xs sm:rounded transition-colors whitespace-nowrap ${
-                !showExpired
-                  ? 'bg-surface text-ink-primary font-semibold shadow-sm'
+              aria-pressed={statusTab === 'active'}
+              onClick={() => setStatusTab('active')}
+              className={`h-11 sm:h-full px-2 sm:px-3 text-[11.5px] sm:text-xs sm:rounded transition-colors whitespace-nowrap inline-flex items-center justify-center gap-1 ${
+                statusTab === 'active'
+                  ? 'bg-surface text-verified font-semibold shadow-sm'
                   : 'text-ink-secondary hover:text-ink-primary font-medium'
               }`}
             >
-              กำลังมีผล / ล่าสุด
+              <span className="truncate">กำลังมีผล / รอรีเซ็ต</span>
+              {!loading && (
+                <span className="tabular-nums opacity-80">({activeCount})</span>
+              )}
             </button>
             <button
               type="button"
-              aria-pressed={showExpired}
-              onClick={() => setShowExpired(true)}
-              className={`h-11 sm:h-full px-3 text-xs sm:rounded transition-colors whitespace-nowrap ${
-                showExpired
+              aria-pressed={statusTab === 'archived'}
+              onClick={() => setStatusTab('archived')}
+              className={`h-11 sm:h-full px-2 sm:px-3 text-[11.5px] sm:text-xs sm:rounded transition-colors whitespace-nowrap inline-flex items-center justify-center gap-1 ${
+                statusTab === 'archived'
                   ? 'bg-surface text-ink-primary font-semibold shadow-sm'
                   : 'text-ink-secondary hover:text-ink-primary font-medium'
               }`}
             >
-              รวมที่สิ้นสุดแล้ว
+              <Archive className="w-3 h-3 shrink-0 hidden sm:inline" />
+              <span className="truncate">รีเซ็ตแล้ว / หมดเวลา</span>
+              {!loading && (
+                <span className="tabular-nums opacity-80">({archivedCount})</span>
+              )}
             </button>
           </div>
         </div>
 
-        {/* Dynamic Provider Filter Strip */}
-        {providers.length > 0 && (
+        {/* Dynamic Provider Filter Strip (strictly scoped to active type + status) */}
+        {providers.length > 1 && (
           <div
             className="flex flex-wrap items-center gap-1.5"
             role="group"
@@ -231,7 +311,7 @@ export const CampaignsView: React.FC<CampaignsViewProps> = ({
                   : 'bg-surface text-ink-secondary border-rule hover:border-rule-strong hover:text-ink-primary'
               }`}
             >
-              ทุกค่าย <span className="tabular-nums opacity-80 ml-1">{campaigns.length}</span>
+              ทุกค่าย <span className="tabular-nums opacity-80 ml-1">{scopedByTypeAndStatus.length}</span>
             </button>
             {providers.map(([prov, count]) => {
               const active = selectedProvider === prov;
@@ -258,7 +338,7 @@ export const CampaignsView: React.FC<CampaignsViewProps> = ({
       {/* Loading / Empty / Grid */}
       {loading ? (
         <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-          {[0, 1, 2, 3].map((i) => (
+          {[0, 1].map((i) => (
             <div
               key={i}
               aria-hidden="true"
@@ -272,7 +352,7 @@ export const CampaignsView: React.FC<CampaignsViewProps> = ({
           ))}
         </div>
       ) : tableMissing ? (
-        <div className="py-14 px-4 rounded-lg border border-dashed border-rule-strong bg-surface/60 text-center space-y-2">
+        <div className="py-12 px-4 rounded-lg border border-dashed border-rule-strong bg-surface/60 text-center space-y-2">
           <Inbox className="w-7 h-7 text-ink-muted mx-auto" />
           <p className="text-sm font-semibold text-ink-primary">
             ยังไม่ได้สร้างตาราง <code className="text-editorial">public.token_campaigns</code> ใน Supabase
@@ -284,42 +364,57 @@ export const CampaignsView: React.FC<CampaignsViewProps> = ({
           </p>
         </div>
       ) : filtered.length === 0 ? (
-        <div className="py-14 px-4 rounded-lg border border-dashed border-rule-strong bg-surface/60 text-center space-y-2">
+        <div className="py-12 px-4 rounded-lg border border-dashed border-rule-strong bg-surface/60 text-center space-y-3">
           <Inbox className="w-7 h-7 text-ink-muted mx-auto" />
-          <p className="text-sm font-semibold text-ink-primary">
-            {campaigns.length === 0
-              ? 'ยังไม่มีรายการแคมเปญหรือการรีเซ็ต Token ในระบบ'
-              : 'ไม่พบรายการที่ตรงกับตัวกรองที่เลือก'}
-          </p>
-          <p className="text-xs text-ink-muted">
-            {campaigns.length === 0
-              ? 'ระบบจะอัปเดตอัตโนมัติทุกเช้าเวลา 04:15 น. เมื่อมีประกาศรีเซ็ตโควตาหรือโปรฯ ใหม่'
-              : 'ลองสลับตัวกรองเป็น "ดูทั้งสอง" หรือเปิดดู "รวมที่สิ้นสุดแล้ว"'}
-          </p>
+          <div className="space-y-1">
+            <p className="text-sm font-semibold text-ink-primary">
+              {statusTab === 'active'
+                ? typeFilter === 'token_reset'
+                  ? 'ยังไม่มีรอบรีเซ็ต Token ที่รอถึงเวลาในขณะนี้'
+                  : 'ยังไม่มีแคมเปญหรือรอบรีเซ็ตที่กำลังมีผลในขณะนี้'
+                : 'ยังไม่มีรายการที่รีเซ็ตแล้วหรือหมดเวลาแล้ว'}
+            </p>
+            <p className="text-xs text-ink-muted">
+              {statusTab === 'active'
+                ? 'รายการที่รีเซ็ตไปแล้วหรือหมดเขตแล้วถูกแยกเก็บไว้ในแท็บประวัติ'
+                : 'ลองสลับตัวกรองประเภทด้านบน'}
+            </p>
+          </div>
+          {statusTab === 'active' && archivedCount > 0 && (
+            <button
+              type="button"
+              onClick={() => setStatusTab('archived')}
+              className="inline-flex items-center justify-center gap-1.5 min-h-[44px] sm:min-h-0 sm:h-9 px-4 rounded-md border border-rule-strong bg-surface text-xs font-semibold text-ink-primary hover:border-editorial hover:text-editorial transition-colors"
+            >
+              <Archive className="w-3.5 h-3.5 shrink-0" />
+              <span>ดูประวัติที่รีเซ็ตแล้ว / หมดเวลา ({archivedCount} รายการ)</span>
+            </button>
+          )}
         </div>
       ) : (
         <div className="grid grid-cols-1 md:grid-cols-2 gap-4 sm:gap-5">
           {filtered.map(({ item, live }) => {
-            const isExpired = live.key === 'expired';
+            const isArchived = live.isArchived;
             const showResetBadge =
               item.event_type === 'token_reset' || item.event_type === 'both';
             const showCampaignBadge =
               item.event_type === 'campaign' || item.event_type === 'both';
+            const cleanSources = deduplicateSources(item.source_urls);
 
             const statusClasses =
-              live.key === 'active'
-                ? 'bg-verified/15 text-verified border-verified/35'
-                : live.key === 'recent_reset'
-                ? 'bg-verified/15 text-verified border-verified/35'
-                : live.key === 'upcoming'
-                ? 'bg-editorial-soft text-editorial border-editorial/30'
+              live.key === 'active' || live.key === 'upcoming_reset' || live.key === 'upcoming'
+                ? live.key === 'upcoming'
+                  ? 'bg-editorial-soft text-editorial border-editorial/30'
+                  : 'bg-verified/15 text-verified border-verified/35'
                 : 'bg-subtle text-ink-muted border-rule';
+
+            const cleanTimeNote = stripRedundantIctLabel(item.thai_time_summary);
 
             return (
               <article
                 key={item.id}
                 className={`rounded-lg border bg-surface p-4 sm:p-5 flex flex-col gap-3.5 transition-[border-color,box-shadow] ${
-                  isExpired
+                  isArchived
                     ? 'border-rule opacity-85'
                     : 'border-rule-strong hover:border-verified/60 hover:shadow-sm'
                 }`}
@@ -349,7 +444,7 @@ export const CampaignsView: React.FC<CampaignsViewProps> = ({
                   >
                     <span>{live.label}</span>
                     {live.remainingLabel && (
-                      <span className="opacity-85 tabular-nums">
+                      <span className="opacity-90 tabular-nums">
                         · {live.remainingLabel}
                       </span>
                     )}
@@ -358,7 +453,9 @@ export const CampaignsView: React.FC<CampaignsViewProps> = ({
 
                 {/* Title & Benefit Highlight */}
                 <div className="space-y-2">
-                  <h3 className="font-heading text-base sm:text-[17px] font-bold text-ink-primary leading-snug">
+                  <h3
+                    className={`thai-headline font-bold text-ink-primary leading-snug ${HEADLINE_SCALE_CLASS[fontScale]}`}
+                  >
                     {item.title_th}
                   </h3>
                   <div className="inline-flex items-start gap-1.5 px-2.5 py-1.5 rounded-md bg-verified/10 border border-verified/25 text-xs font-semibold text-verified">
@@ -367,50 +464,111 @@ export const CampaignsView: React.FC<CampaignsViewProps> = ({
                   </div>
                 </div>
 
-                {/* Prominent Thailand Time Box */}
-                <div className="rounded-md border border-rule bg-canvas px-3 py-2.5 space-y-1.5">
+                {/* Redesigned Thailand Time Box: Start/End for Campaigns, Reset Time for Resets */}
+                <div className="rounded-md border border-rule bg-canvas px-3 py-2.5 space-y-2">
                   <div className="flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wider text-ink-secondary">
                     <Clock className="w-3.5 h-3.5 text-verified shrink-0" />
                     <span>เวลาไทย (ICT · UTC+7)</span>
                   </div>
-                  <p className="text-xs sm:text-[13px] font-semibold text-ink-primary leading-relaxed">
-                    {item.thai_time_summary}
-                  </p>
-                  {(item.reset_at || item.starts_at || item.ends_at) && (
-                    <div className="flex flex-wrap gap-x-4 gap-y-1 pt-1 border-t border-rule/60 text-[11px] text-ink-muted tabular-nums">
-                      {item.reset_at && (
-                        <span>
-                          รีเซ็ต: <strong className="text-ink-secondary">{formatThaiDateTimeCE(item.reset_at)}</strong>
-                        </span>
-                      )}
-                      {item.starts_at && (
-                        <span>
-                          เริ่ม: <strong className="text-ink-secondary">{formatThaiDateTimeCE(item.starts_at)}</strong>
-                        </span>
-                      )}
-                      {item.ends_at && (
-                        <span>
-                          สิ้นสุด: <strong className="text-ink-secondary">{formatThaiDateTimeCE(item.ends_at)}</strong>
-                        </span>
-                      )}
+
+                  {item.event_type === 'both' ? (
+                    <div className="space-y-2">
+                      <div className="rounded border border-rule/80 bg-surface/70 px-2.5 py-2 space-y-1">
+                        <div className="flex flex-wrap items-center justify-between gap-1">
+                          <span className="text-[11px] font-bold text-editorial">
+                            แคมเปญ (เวลาเริ่ม – สิ้นสุด)
+                          </span>
+                          {live.campaignSubStatus && (
+                            <span
+                              className={`text-[10.5px] font-semibold px-1.5 py-0.5 rounded-full ${
+                                live.campaignSubStatus.isActive
+                                  ? 'bg-verified/15 text-verified'
+                                  : 'bg-subtle text-ink-muted'
+                              }`}
+                            >
+                              {live.campaignSubStatus.label}
+                              {live.campaignSubStatus.remainingLabel
+                                ? ` · ${live.campaignSubStatus.remainingLabel}`
+                                : ''}
+                            </span>
+                          )}
+                        </div>
+                        <div className={`grid grid-cols-1 sm:grid-cols-2 gap-1 tabular-nums text-ink-primary font-semibold ${TIME_SCALE_CLASS[fontScale]}`}>
+                          <div>
+                            <span className="text-ink-muted font-medium">เริ่ม: </span>
+                            {item.starts_at ? formatThaiTimeClockCE(item.starts_at) : 'ตามประกาศ'}
+                          </div>
+                          <div>
+                            <span className="text-ink-muted font-medium">สิ้นสุด: </span>
+                            {item.ends_at ? formatThaiTimeClockCE(item.ends_at) : 'ไม่ระบุวันสิ้นสุด'}
+                          </div>
+                        </div>
+                      </div>
+
+                      <div className="rounded border border-rule/80 bg-surface/70 px-2.5 py-2 flex flex-wrap items-center justify-between gap-2">
+                        <div className={`tabular-nums text-ink-primary font-semibold ${TIME_SCALE_CLASS[fontScale]}`}>
+                          <span className="text-ink-muted font-medium">เวลารีเซ็ต: </span>
+                          {item.reset_at ? formatThaiTimeClockCE(item.reset_at) : 'ตามประกาศ'}
+                        </div>
+                        {live.resetSubStatus && (
+                          <span
+                            className={`text-[10.5px] font-semibold px-1.5 py-0.5 rounded-full ${
+                              live.resetSubStatus.isUpcoming
+                                ? 'bg-verified/15 text-verified'
+                                : 'bg-subtle text-ink-muted'
+                            }`}
+                          >
+                            {live.resetSubStatus.label}
+                          </span>
+                        )}
+                      </div>
+                    </div>
+                  ) : item.event_type === 'campaign' ? (
+                    <div className={`grid grid-cols-1 sm:grid-cols-2 gap-1.5 tabular-nums text-ink-primary font-semibold ${TIME_SCALE_CLASS[fontScale]}`}>
+                      <div>
+                        <span className="text-ink-muted font-medium">เวลาเริ่ม: </span>
+                        {item.starts_at ? formatThaiTimeClockCE(item.starts_at) : 'ตามประกาศ'}
+                      </div>
+                      <div>
+                        <span className="text-ink-muted font-medium">เวลาสิ้นสุด: </span>
+                        {item.ends_at ? formatThaiTimeClockCE(item.ends_at) : 'ไม่ระบุวันสิ้นสุด'}
+                      </div>
+                    </div>
+                  ) : (
+                    <div className="space-y-1">
+                      <p className={`font-semibold text-ink-primary tabular-nums ${TIME_SCALE_CLASS[fontScale]}`}>
+                        <span className="text-ink-muted font-medium">เวลารีเซ็ต: </span>
+                        {item.reset_at
+                          ? cleanTimeNote.includes('ไม่ระบุเวลาเป๊ะ')
+                            ? cleanTimeNote
+                            : formatThaiTimeClockCE(item.reset_at)
+                          : cleanTimeNote}
+                      </p>
+                      {item.reset_at &&
+                        !cleanTimeNote.includes('ไม่ระบุเวลาเป๊ะ') &&
+                        cleanTimeNote.includes('(') && (
+                          <p className="text-[11px] text-ink-muted leading-snug">
+                            {cleanTimeNote}
+                          </p>
+                        )}
                     </div>
                   )}
                 </div>
 
                 {/* Summary & Conditions */}
-                <div className={`space-y-1.5 text-ink-secondary leading-relaxed ${BODY_SCALE_CLASS[fontScale]}`}>
+                <div className={`thai-prose space-y-1.5 text-ink-secondary ${BODY_SCALE_CLASS[fontScale]}`}>
                   <p>{item.summary_th}</p>
                   {item.conditions_th && (
-                    <p className="text-xs text-ink-muted border-l-2 border-rule-strong pl-2.5">
+                    <p className="text-xs sm:text-[13px] text-ink-muted border-l-2 border-rule-strong pl-2.5">
                       <strong className="text-ink-secondary font-semibold">เงื่อนไข:</strong>{' '}
                       {item.conditions_th}
                     </p>
                   )}
                 </div>
 
-                {/* Footer: Plans + Source Verification + Links */}
-                <div className="mt-auto pt-3 border-t border-rule/80 flex flex-wrap items-center justify-between gap-2 text-[11px]">
-                  <div className="flex flex-wrap items-center gap-2 text-ink-muted">
+                {/* Footer: Plans + Verification + Deduplicated Accessible Links */}
+                <div className="mt-auto pt-3 border-t border-rule/80 space-y-2.5 text-[11px]">
+                  <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1.5 text-ink-muted">
                     <span className="px-2 py-0.5 rounded bg-subtle text-ink-secondary font-medium">
                       แพ็กเกจ: {item.affected_plans}
                     </span>
@@ -426,27 +584,27 @@ export const CampaignsView: React.FC<CampaignsViewProps> = ({
                       )}
                       <span>{item.is_official ? 'แหล่งทางการ' : 'สื่อเทคโนโลยี'}</span>
                     </span>
-                    <span>· {formatThaiDateCE(item.published_at)}</span>
+                    <span className="tabular-nums">
+                      ประกาศ {formatThaiDateCE(item.published_at)}
+                    </span>
                   </div>
 
-                  <div className="flex flex-wrap items-center gap-2">
-                    {item.source_urls.slice(0, 2).map((src, idx) => {
-                      const safeUrl = getSafeExternalUrl(src.url);
-                      if (!safeUrl) return null;
-                      return (
+                  {cleanSources.length > 0 && (
+                    <div className="flex flex-wrap items-center gap-2">
+                      {cleanSources.slice(0, 2).map((src, idx) => (
                         <a
                           key={`${item.id}-src-${idx}`}
-                          href={safeUrl}
+                          href={src.safeUrl}
                           target="_blank"
                           rel="noopener noreferrer"
-                          className="inline-flex items-center gap-1 text-editorial font-semibold hover:underline"
+                          className="inline-flex items-center gap-1.5 min-h-[44px] sm:min-h-0 px-3 py-2 sm:px-0 sm:py-0 rounded-md border border-rule sm:border-0 bg-canvas sm:bg-transparent text-editorial font-semibold hover:underline break-words"
                         >
-                          <span className="truncate max-w-[140px]">{src.title}</span>
-                          <ExternalLink className="w-3 h-3 shrink-0" />
+                          <span>{src.title}</span>
+                          <ExternalLink className="w-3.5 h-3.5 sm:w-3 sm:h-3 shrink-0" />
                         </a>
-                      );
-                    })}
-                  </div>
+                      ))}
+                    </div>
+                  )}
                 </div>
               </article>
             );

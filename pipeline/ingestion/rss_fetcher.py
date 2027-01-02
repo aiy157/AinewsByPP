@@ -22,6 +22,7 @@ from bs4 import BeautifulSoup
 
 from pipeline.config import ICT_TZ, UTC_TZ, PipelineConfig
 from pipeline.ingestion.http_safety import (
+    fetch_readable_article_text,
     matches_allowed_domains,
     safe_stream_get,
     validate_public_http_url,
@@ -203,10 +204,10 @@ def fetch_verified_rss_items(
         seen_keys.add(canonical_key)
         unique_weighted.append((weight, item))
 
-    # Enforce per-ArXiv cap so ArXiv never floods out official blogs/press while filling up to 125
+    # Cap ArXiv share so preprints contribute top high-signal papers without flooding official/press news
     selected: List[RawScrapedItem] = []
     arxiv_count = 0
-    max_arxiv_share = max(25, config.max_verified_items // 3)
+    max_arxiv_share = min(12, max(8, config.max_verified_items // 10))
 
     for weight, item in unique_weighted:
         if len(selected) >= config.max_verified_items:
@@ -219,11 +220,38 @@ def fetch_verified_rss_items(
         selected.append(item)
 
     logger.info(
-        "Pipe 1 (Verified RSS) selected %d / %d raw items (cap=%d).",
+        "Pipe 1 (Verified RSS) selected %d / %d raw items (cap=%d, arxiv_cap=%d).",
         len(selected),
         len(unique_weighted),
         config.max_verified_items,
+        max_arxiv_share,
     )
+
+    # Enrich thin-source official blogs & short RSS entries with real <article>/<main> text
+    enriched_count = 0
+    thin_fetches = 0
+    max_thin_fetches = 12
+    for idx, item in enumerate(selected):
+        if thin_fetches >= max_thin_fetches:
+            break
+        if len(item.raw_content or "") >= 400 or "arxiv.org" in item.url.lower():
+            continue
+        thin_fetches += 1
+        body_text = fetch_readable_article_text(
+            item.url,
+            user_agent=config.http_user_agent,
+            timeout_seconds=10.0,
+            max_chars=3500,
+        )
+        if body_text and len(body_text) > len(item.raw_content or "") + 120:
+            selected[idx] = item.model_copy(update={"raw_content": body_text})
+            enriched_count += 1
+    if thin_fetches:
+        logger.info(
+            "Thin-source article enrichment upgraded %d / %d short RSS items.",
+            enriched_count,
+            thin_fetches,
+        )
 
     # Tier-2 og:image extraction for selected items without Tier-1 RSS images
     if config.enable_og_image_fetch and selected:

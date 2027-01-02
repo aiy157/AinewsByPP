@@ -36,6 +36,7 @@ import {
   formatShortWeekLabelCE,
   formatThaiDateCE,
   formatWeekLabelCE,
+  getCampaignLiveStatus,
   getIsoWeekAndCycleFromDayKey,
   getItemPublishedCycle,
   getItemPublishedDay,
@@ -500,10 +501,11 @@ export const App: React.FC = () => {
     latestWeek,
   ]);
 
-  // Navigation action wrappers
+  // Navigation action wrappers (clear stale missing-article banner whenever navigating)
   const handleSelectViewMode = useCallback(
     (mode: ViewMode) => {
       navSourceRef.current = 'push';
+      setMissingNewsNotice(null);
       if (mode === 'weekly' && selectedDay) {
         const weekFromDay = getIsoWeekAndCycleFromDayKey(selectedDay)?.weekId;
         if (weekFromDay && availableWeeks.some((w) => w.id === weekFromDay)) {
@@ -517,16 +519,19 @@ export const App: React.FC = () => {
 
   const handleSelectDay = useCallback((day: string) => {
     navSourceRef.current = 'push';
+    setMissingNewsNotice(null);
     setSelectedDay(day);
   }, []);
 
   const handleSelectWeek = useCallback((week: string) => {
     navSourceRef.current = 'push';
+    setMissingNewsNotice(null);
     setSelectedWeek(week);
   }, []);
 
   const handleSelectCycle = useCallback((cycle: CycleFilter) => {
     navSourceRef.current = 'push';
+    setMissingNewsNotice(null);
     setSelectedCycle(cycle);
   }, []);
 
@@ -542,6 +547,10 @@ export const App: React.FC = () => {
 
   const handleSelectTab = useCallback((tab: PageTabId) => {
     navSourceRef.current = 'push';
+    setMissingNewsNotice(null);
+    if (tab === 'campaigns_resets') {
+      setShowOnlyBookmarked(false);
+    }
     setActiveTab(tab);
   }, []);
 
@@ -552,16 +561,19 @@ export const App: React.FC = () => {
 
   const handleSelectCompany = useCallback((company: CompanyTag | 'ALL') => {
     navSourceRef.current = 'push';
+    setMissingNewsNotice(null);
     setSelectedCompany(company);
   }, []);
 
   const handleSearchChange = useCallback((q: string) => {
     navSourceRef.current = 'replace';
+    setMissingNewsNotice(null);
     setSearchQuery(q);
   }, []);
 
   const handleToggleShowOnlyBookmarked = useCallback(() => {
     navSourceRef.current = 'push';
+    setMissingNewsNotice(null);
     setShowOnlyBookmarked((prev) => {
       const next = !prev;
       if (next) {
@@ -706,6 +718,17 @@ export const App: React.FC = () => {
     [filteredAndSortedItems]
   );
 
+  const { activeCampaignCount, archivedCampaignCount } = useMemo(() => {
+    const nowMs = Date.now();
+    let act = 0;
+    let arc = 0;
+    for (const c of tokenCampaigns) {
+      if (getCampaignLiveStatus(c, nowMs, 'all').isArchived) arc += 1;
+      else act += 1;
+    }
+    return { activeCampaignCount: act, archivedCampaignCount: arc };
+  }, [tokenCampaigns]);
+
   const tabCounts = useMemo<Record<PageTabId, number>>(() => {
     return {
       overview: filteredAndSortedItems.length,
@@ -721,9 +744,9 @@ export const App: React.FC = () => {
       policy_rules: verifiedItems.filter((i) => i.category === 'policy_rules')
         .length,
       rumor_radar: rumorItems.length,
-      campaigns_resets: tokenCampaigns.length,
+      campaigns_resets: activeCampaignCount,
     };
-  }, [verifiedItems, rumorItems, filteredAndSortedItems, tokenCampaigns.length]);
+  }, [verifiedItems, rumorItems, filteredAndSortedItems, activeCampaignCount]);
 
   const activeVerifiedCategoryMeta = useMemo(
     () => VERIFIED_CATEGORIES.find((c) => c.id === activeTab),
@@ -925,7 +948,7 @@ export const App: React.FC = () => {
 
   const editionBadgeLabel =
     activeTab === 'campaigns_resets'
-      ? `แคมเปญ & รีเซ็ต Token · ${tokenCampaigns.length} รายการ`
+      ? `แคมเปญ & รีเซ็ต · กำลังมีผล ${activeCampaignCount} · ประวัติ ${archivedCampaignCount}`
       : showOnlyBookmarked
       ? `ที่บันทึกไว้ · ${activeBookmarkedCount} ข่าว`
       : isGlobalSearchActive
@@ -958,6 +981,9 @@ export const App: React.FC = () => {
         showOnlyBookmarked={showOnlyBookmarked}
         onToggleShowOnlyBookmarked={handleToggleShowOnlyBookmarked}
         onGoHome={handleGoHome}
+        isCampaignsTab={activeTab === 'campaigns_resets'}
+        activeCampaignCount={activeCampaignCount}
+        archivedCampaignCount={archivedCampaignCount}
       />
 
       {/* Responsive Broadsheet Section Tabs */}
@@ -984,7 +1010,7 @@ export const App: React.FC = () => {
         {/* Missing Deep-Linked Article Notice (?news=invalid) */}
         {missingNewsNotice && (
           <div
-            role="status"
+            role="alert"
             className="px-4 py-2.5 rounded-md bg-rumor-surface border border-rumor-border/70 text-xs text-ink-primary flex items-center justify-between gap-3"
           >
             <div className="flex items-center gap-2 min-w-0">
@@ -995,9 +1021,9 @@ export const App: React.FC = () => {
               type="button"
               onClick={() => setMissingNewsNotice(null)}
               aria-label="ปิดการแจ้งเตือน"
-              className="p-1 text-ink-muted hover:text-ink-primary rounded shrink-0"
+              className="inline-flex items-center justify-center min-w-[44px] min-h-[44px] sm:min-w-0 sm:min-h-0 p-1.5 text-ink-muted hover:text-ink-primary rounded shrink-0"
             >
-              <X className="w-3.5 h-3.5" />
+              <X className="w-4 h-4 sm:w-3.5 sm:h-3.5" />
             </button>
           </div>
         )}

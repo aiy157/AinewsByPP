@@ -81,14 +81,17 @@ def main() -> int:
 
     existing_urls: Set[str] = set()
     existing_slugs: Set[str] = set()
+    existing_summaries = []
     db: AinewsSupabaseClient | None = None
 
     if not args.dry_run:
         db = AinewsSupabaseClient(cfg.supabase_url, cfg.supabase_service_role_key)
+        existing_summaries = db.fetch_existing_campaign_summaries(days=max(60, lookback_days + 15))
         existing_urls, existing_slugs = db.fetch_existing_campaign_context(days=max(60, lookback_days + 15))
     elif cfg.supabase_url and cfg.supabase_service_role_key and "your-project-id" not in cfg.supabase_url:
         try:
             db = AinewsSupabaseClient(cfg.supabase_url, cfg.supabase_service_role_key)
+            existing_summaries = db.fetch_existing_campaign_summaries(days=max(60, lookback_days + 15))
             existing_urls, existing_slugs = db.fetch_existing_campaign_context(days=max(60, lookback_days + 15))
         except Exception:
             pass
@@ -118,6 +121,7 @@ def main() -> int:
         config=cfg,
         signals=new_signals,
         existing_slugs=existing_slugs,
+        existing_campaigns=existing_summaries,
     )
 
     assert db is not None

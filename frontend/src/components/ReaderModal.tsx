@@ -88,6 +88,36 @@ const COMMUNITY_DISCUSSION_HOSTS = new Set([
   'old.reddit.com',
 ]);
 
+/**
+ * Splits long single-block Thai paragraphs (>360 chars) into 2 airy balanced
+ * paragraphs at the space closest to the midpoint so ReaderModal never reads
+ * like a solid 5–6 line wall of text.
+ */
+function splitLongThaiParagraph(text: string): string[] {
+  const trimmed = text.trim();
+  if (trimmed.length <= 360) return [trimmed];
+  const mid = Math.floor(trimmed.length / 2);
+  let bestIdx = -1;
+  let bestDist = Infinity;
+  for (let i = 110; i < trimmed.length - 110; i += 1) {
+    if (trimmed[i] !== ' ') continue;
+    const prev = trimmed[i - 1];
+    const next = trimmed[i + 1];
+    // Avoid splitting right after a colon or short bullet connector
+    if (prev === ':' || next === '(') continue;
+    const dist = Math.abs(i - mid);
+    if (dist < bestDist) {
+      bestDist = dist;
+      bestIdx = i;
+    }
+  }
+  if (bestIdx === -1) return [trimmed];
+  const first = trimmed.slice(0, bestIdx).trim();
+  const second = trimmed.slice(bestIdx + 1).trim();
+  if (first.length < 90 || second.length < 90) return [trimmed];
+  return [first, second];
+}
+
 function getHostname(url: string): string {
   try {
     return new URL(url).hostname.replace(/^www\./, '');
@@ -376,45 +406,58 @@ export const ReaderModal: React.FC<ReaderModalProps> = ({
         }`}
         onClick={(e) => e.stopPropagation()}
       >
-        {/* Sticky Minimal Reader Toolbar (wrap-safe so long category & preprint badge never clip) */}
-        <div className="shrink-0 px-3 sm:px-8 py-2.5 sm:py-3 border-b border-rule flex flex-wrap items-center justify-between gap-2 sm:gap-3 bg-surface/95 backdrop-blur">
-          <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs min-w-0">
-            {isRumor ? (
-              <span className="inline-flex items-center gap-1.5 font-bold text-rumor">
-                <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
-                <span>Rumor Radar · ยังไม่ยืนยันทางการ</span>
-              </span>
-            ) : (
-              <>
-                <span
-                  data-trust-tier={trustInfo.tier}
-                  title={trustInfo.tooltip}
-                  className="inline-flex items-center gap-1.5 font-semibold"
-                >
-                  {trustInfo.tier === 'official' ? (
-                    <ShieldCheck className="w-3.5 h-3.5 shrink-0 text-verified" />
-                  ) : trustInfo.tier === 'preprint' ? (
-                    <BookOpen className="w-3.5 h-3.5 shrink-0 text-editorial" />
-                  ) : trustInfo.tier === 'press_unconfirmed' ? (
-                    <AlertTriangle className="w-3.5 h-3.5 shrink-0 text-rumor" />
-                  ) : (
-                    <Newspaper className="w-3.5 h-3.5 shrink-0 text-ink-muted" />
-                  )}
-                  <span className="text-editorial">{categoryLabel}</span>
+        {/* Sticky Minimal Reader Toolbar (Close button pinned top-right on mobile; >=44px touch targets) */}
+        <div className="shrink-0 px-3 sm:px-8 py-2 sm:py-3 border-b border-rule flex flex-col sm:flex-row sm:flex-wrap sm:items-center sm:justify-between gap-2 sm:gap-3 bg-surface/95 backdrop-blur">
+          <div className="flex items-center justify-between gap-2 min-w-0">
+            <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs min-w-0">
+              {isRumor ? (
+                <span className="inline-flex items-center gap-1.5 font-bold text-rumor">
+                  <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
+                  <span>Rumor Radar · ยังไม่ยืนยันทางการ</span>
                 </span>
-                {trustInfo.tier === 'preprint' && (
-                  <span className="inline-flex items-center px-2 py-0.5 rounded-full border border-editorial/25 bg-editorial-soft text-editorial text-[10.5px] font-semibold">
-                    {trustInfo.shortLabel}
+              ) : (
+                <>
+                  <span
+                    data-trust-tier={trustInfo.tier}
+                    title={trustInfo.tooltip}
+                    className="inline-flex items-center gap-1.5 font-semibold"
+                  >
+                    {trustInfo.tier === 'official' ? (
+                      <ShieldCheck className="w-3.5 h-3.5 shrink-0 text-verified" />
+                    ) : trustInfo.tier === 'preprint' ? (
+                      <BookOpen className="w-3.5 h-3.5 shrink-0 text-editorial" />
+                    ) : trustInfo.tier === 'press_unconfirmed' ? (
+                      <AlertTriangle className="w-3.5 h-3.5 shrink-0 text-rumor" />
+                    ) : (
+                      <Newspaper className="w-3.5 h-3.5 shrink-0 text-ink-muted" />
+                    )}
+                    <span className="text-editorial">{categoryLabel}</span>
                   </span>
-                )}
-              </>
-            )}
+                  {trustInfo.tier === 'preprint' && (
+                    <span className="inline-flex items-center px-2 py-0.5 rounded-full border border-editorial/25 bg-editorial-soft text-editorial text-[10.5px] font-semibold">
+                      พรีปรินต์ ArXiv
+                    </span>
+                  )}
+                </>
+              )}
+            </div>
+
+            {/* Mobile Top-Right Close Button (pinned permanently) */}
+            <button
+              type="button"
+              onClick={onClose}
+              aria-label="ปิดหน้าต่าง"
+              title="ปิดหน้าต่าง (Esc)"
+              className="sm:hidden inline-flex items-center justify-center w-11 h-11 rounded-md text-ink-muted hover:text-ink-primary hover:bg-subtle transition-colors shrink-0 -mr-1"
+            >
+              <X className="w-5 h-5" />
+            </button>
           </div>
 
-          <div className="flex items-center gap-1 sm:gap-1.5 shrink-0">
+          <div className="flex items-center justify-between sm:justify-end gap-1.5 shrink-0">
             {/* Font Scale */}
             <div
-              className="inline-flex items-center h-9 sm:h-7 rounded border border-rule bg-canvas p-0.5"
+              className="inline-flex items-center min-h-[44px] sm:min-h-0 sm:h-7 rounded border border-rule bg-canvas p-0 sm:p-0.5 overflow-hidden"
               role="group"
               aria-label="ปรับขนาดตัวอักษร"
             >
@@ -426,7 +469,7 @@ export const ReaderModal: React.FC<ReaderModalProps> = ({
                     type="button"
                     aria-pressed={fontScale === scale}
                     onClick={() => onChangeFontScale(scale)}
-                    className={`h-7 sm:h-6 px-1.5 sm:px-2 rounded text-[11px] font-semibold transition-colors ${
+                    className={`h-11 sm:h-6 min-w-[36px] sm:min-w-0 px-2 sm:rounded text-[11px] font-semibold transition-colors ${
                       fontScale === scale
                         ? 'bg-ink-primary text-canvas'
                         : 'text-ink-muted hover:text-ink-primary'
@@ -438,95 +481,97 @@ export const ReaderModal: React.FC<ReaderModalProps> = ({
               })}
             </div>
 
-            {/* Share Direct Link */}
-            <button
-              type="button"
-              onClick={() => void handleCopyLink()}
-              aria-label={
-                copiedMode === 'link'
-                  ? 'คัดลอกลิงก์บทความแล้ว'
-                  : 'คัดลอกลิงก์บทความ'
-              }
-              title={
-                copiedMode === 'link'
-                  ? 'คัดลอกลิงก์บทความแล้ว'
-                  : 'คัดลอกลิงก์บทความเพื่อแชร์'
-              }
-              className="inline-flex items-center gap-1.5 h-9 sm:h-7 px-2.5 rounded text-xs font-medium border border-rule bg-canvas hover:border-rule-strong text-ink-secondary hover:text-ink-primary transition-colors"
-            >
-              {copiedMode === 'link' ? (
-                <>
-                  <Check className="w-3.5 h-3.5 text-verified" />
-                  <span className="hidden sm:inline">คัดลอกลิงก์แล้ว</span>
-                </>
-              ) : (
-                <>
-                  <Link2 className="w-3.5 h-3.5" />
-                  <span className="hidden sm:inline">แชร์ลิงก์</span>
-                </>
-              )}
-            </button>
+            <div className="flex items-center gap-1.5">
+              {/* Share Direct Link */}
+              <button
+                type="button"
+                onClick={() => void handleCopyLink()}
+                aria-label={
+                  copiedMode === 'link'
+                    ? 'คัดลอกลิงก์บทความแล้ว'
+                    : 'คัดลอกลิงก์บทความ'
+                }
+                title={
+                  copiedMode === 'link'
+                    ? 'คัดลอกลิงก์บทความแล้ว'
+                    : 'คัดลอกลิงก์บทความเพื่อแชร์'
+                }
+                className="inline-flex items-center justify-center gap-1.5 min-w-[44px] h-11 sm:min-w-0 sm:h-7 px-2.5 rounded text-xs font-medium border border-rule bg-canvas hover:border-rule-strong text-ink-secondary hover:text-ink-primary transition-colors"
+              >
+                {copiedMode === 'link' ? (
+                  <>
+                    <Check className="w-4 h-4 sm:w-3.5 sm:h-3.5 text-verified" />
+                    <span className="hidden sm:inline">คัดลอกลิงก์แล้ว</span>
+                  </>
+                ) : (
+                  <>
+                    <Link2 className="w-4 h-4 sm:w-3.5 sm:h-3.5" />
+                    <span className="hidden sm:inline">แชร์ลิงก์</span>
+                  </>
+                )}
+              </button>
 
-            {/* Copy Summary */}
-            <button
-              type="button"
-              onClick={() => void handleCopySummary()}
-              aria-label={
-                copiedMode === 'summary'
-                  ? 'คัดลอกบทสรุปแล้ว'
-                  : 'คัดลอกบทสรุปข่าว'
-              }
-              title={
-                copiedMode === 'summary'
-                  ? 'คัดลอกบทสรุปแล้ว'
-                  : 'คัดลอกบทสรุปข่าว'
-              }
-              className="inline-flex items-center gap-1.5 h-9 sm:h-7 px-2.5 rounded text-xs font-medium border border-rule bg-canvas hover:border-rule-strong text-ink-secondary hover:text-ink-primary transition-colors"
-            >
-              {copiedMode === 'summary' ? (
-                <>
-                  <Check className="w-3.5 h-3.5 text-verified" />
-                  <span className="hidden sm:inline">คัดลอกแล้ว</span>
-                </>
-              ) : (
-                <>
-                  <Copy className="w-3.5 h-3.5" />
-                  <span className="hidden sm:inline">คัดลอก</span>
-                </>
-              )}
-            </button>
+              {/* Copy Summary */}
+              <button
+                type="button"
+                onClick={() => void handleCopySummary()}
+                aria-label={
+                  copiedMode === 'summary'
+                    ? 'คัดลอกบทสรุปแล้ว'
+                    : 'คัดลอกบทสรุปข่าว'
+                }
+                title={
+                  copiedMode === 'summary'
+                    ? 'คัดลอกบทสรุปแล้ว'
+                    : 'คัดลอกบทสรุปข่าว'
+                }
+                className="inline-flex items-center justify-center gap-1.5 min-w-[44px] h-11 sm:min-w-0 sm:h-7 px-2.5 rounded text-xs font-medium border border-rule bg-canvas hover:border-rule-strong text-ink-secondary hover:text-ink-primary transition-colors"
+              >
+                {copiedMode === 'summary' ? (
+                  <>
+                    <Check className="w-4 h-4 sm:w-3.5 sm:h-3.5 text-verified" />
+                    <span className="hidden sm:inline">คัดลอกแล้ว</span>
+                  </>
+                ) : (
+                  <>
+                    <Copy className="w-4 h-4 sm:w-3.5 sm:h-3.5" />
+                    <span className="hidden sm:inline">คัดลอก</span>
+                  </>
+                )}
+              </button>
 
-            {/* Bookmark */}
-            <button
-              type="button"
-              onClick={() => onToggleBookmark(item.id)}
-              aria-pressed={isBookmarked}
-              aria-label={isBookmarked ? 'นำออกจากที่บันทึกไว้' : 'บันทึกข่าวนี้'}
-              title={isBookmarked ? 'นำออกจากที่บันทึกไว้' : 'บันทึกข่าวนี้'}
-              className={`inline-flex items-center gap-1.5 h-9 sm:h-7 px-2.5 rounded text-xs font-medium border transition-colors ${
-                isBookmarked
-                  ? 'bg-editorial text-white border-editorial dark:text-slate-950'
-                  : 'border-rule bg-canvas hover:border-rule-strong text-ink-secondary hover:text-ink-primary'
-              }`}
-            >
-              <Bookmark
-                className={`w-3.5 h-3.5 ${isBookmarked ? 'fill-current' : ''}`}
-              />
-              <span className="hidden sm:inline">
-                {isBookmarked ? 'บันทึกแล้ว' : 'บันทึก'}
-              </span>
-            </button>
+              {/* Bookmark */}
+              <button
+                type="button"
+                onClick={() => onToggleBookmark(item.id)}
+                aria-pressed={isBookmarked}
+                aria-label={isBookmarked ? 'นำออกจากที่บันทึกไว้' : 'บันทึกข่าวนี้'}
+                title={isBookmarked ? 'นำออกจากที่บันทึกไว้' : 'บันทึกข่าวนี้'}
+                className={`inline-flex items-center justify-center gap-1.5 min-w-[44px] h-11 sm:min-w-0 sm:h-7 px-2.5 rounded text-xs font-medium border transition-colors ${
+                  isBookmarked
+                    ? 'bg-editorial text-white border-editorial dark:text-slate-950'
+                    : 'border-rule bg-canvas hover:border-rule-strong text-ink-secondary hover:text-ink-primary'
+                }`}
+              >
+                <Bookmark
+                  className={`w-4 h-4 sm:w-3.5 sm:h-3.5 ${isBookmarked ? 'fill-current' : ''}`}
+                />
+                <span className="hidden sm:inline">
+                  {isBookmarked ? 'บันทึกแล้ว' : 'บันทึก'}
+                </span>
+              </button>
 
-            {/* Close */}
-            <button
-              type="button"
-              onClick={onClose}
-              aria-label="ปิดหน้าต่าง"
-              title="ปิดหน้าต่าง (Esc)"
-              className="inline-flex items-center justify-center w-9 h-9 sm:w-7 sm:h-7 rounded text-ink-muted hover:text-ink-primary hover:bg-subtle transition-colors ml-0.5"
-            >
-              <X className="w-4 h-4" />
-            </button>
+              {/* Desktop Close Button */}
+              <button
+                type="button"
+                onClick={onClose}
+                aria-label="ปิดหน้าต่าง"
+                title="ปิดหน้าต่าง (Esc)"
+                className="hidden sm:inline-flex items-center justify-center w-8 h-8 rounded text-ink-muted hover:text-ink-primary hover:bg-subtle transition-colors ml-0.5"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
           </div>
         </div>
 
@@ -623,6 +668,14 @@ export const ReaderModal: React.FC<ReaderModalProps> = ({
                   alt={item.title_th}
                   referrerPolicy="no-referrer"
                   onError={() => setImageFailed(true)}
+                  onLoad={(e) => {
+                    if (
+                      e.currentTarget.naturalWidth < 40 ||
+                      e.currentTarget.naturalHeight < 40
+                    ) {
+                      setImageFailed(true);
+                    }
+                  }}
                   className="w-full h-full object-cover"
                 />
               </div>
@@ -755,11 +808,16 @@ export const ReaderModal: React.FC<ReaderModalProps> = ({
                     {sectionTitle}
                   </h3>
                 )}
-                <p
-                  className={`thai-prose break-words text-ink-secondary ${proseSizeClass}`}
-                >
-                  <RichThaiText text={sectionBody} variant="prose" />
-                </p>
+                <div className="space-y-2.5">
+                  {splitLongThaiParagraph(sectionBody).map((para, pIdx) => (
+                    <p
+                      key={pIdx}
+                      className={`thai-prose break-words text-ink-secondary ${proseSizeClass}`}
+                    >
+                      <RichThaiText text={para} variant="prose" />
+                    </p>
+                  ))}
+                </div>
               </section>
             ))}
           </div>
@@ -855,7 +913,7 @@ export const ReaderModal: React.FC<ReaderModalProps> = ({
             type="button"
             disabled={!hasPrev}
             onClick={onPrev}
-            className={`inline-flex items-center gap-1 h-10 sm:h-8 px-3 rounded text-xs font-semibold transition-colors ${
+            className={`inline-flex items-center gap-1 min-h-[44px] sm:min-h-0 sm:h-8 px-3 rounded text-xs font-semibold transition-colors ${
               hasPrev
                 ? 'text-ink-primary hover:bg-subtle'
                 : 'text-ink-muted/40 cursor-not-allowed'
@@ -873,7 +931,7 @@ export const ReaderModal: React.FC<ReaderModalProps> = ({
             type="button"
             disabled={!hasNext}
             onClick={onNext}
-            className={`inline-flex items-center gap-1 h-10 sm:h-8 px-3 rounded text-xs font-semibold transition-colors ${
+            className={`inline-flex items-center gap-1 min-h-[44px] sm:min-h-0 sm:h-8 px-3 rounded text-xs font-semibold transition-colors ${
               hasNext
                 ? 'text-ink-primary hover:bg-subtle'
                 : 'text-ink-muted/40 cursor-not-allowed'
