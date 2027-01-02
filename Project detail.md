@@ -128,12 +128,12 @@ Frontend React SPA (Vercel Auto-Deploy จาก branch main, Root Directory = f
   - `VITE_SUPABASE_URL`
   - `VITE_SUPABASE_ANON_KEY` (Public Anon/Publishable Key เท่านั้น)
 
-### 4.2 ตารางรันอัตโนมัติ (`cron-job.org` → GitHub Actions)
-- ระบบ **ไม่ใช้** GitHub Actions `on: schedule` เนื่องจากมีอาการคิวดีเลย์หลายชั่วโมง
-- ใช้ **[cron-job.org](https://cron-job.org)** ตั้งเวลา **ทุกวัน 04:15 น. (Asia/Bangkok)** ยิง HTTP `POST`:
+### 4.2 ตารางรันอัตโนมัติ (`cron-job.org` + GitHub Actions `on: schedule` สำรอง)
+- ตัวกระตุ้นหลัก: **[cron-job.org](https://cron-job.org)** ตั้งเวลา **ทุกวัน 04:15 น. (Asia/Bangkok)** ยิง HTTP `POST` (`workflow_dispatch`) เพื่อเลี่ยงคิวดีเลย์ของ GitHub Actions
   - **URL:** `https://api.github.com/repos/aiy157/AinewsByPP/actions/workflows/daily_news_pipeline.yml/dispatches`
   - **Headers:** `Authorization: Bearer <Fine-Grained PAT with Actions: Read & Write>`, `Accept: application/vnd.github+json`, `X-GitHub-Api-Version: 2022-11-28`, `User-Agent: cron-job-org`
   - **Body:** `{"ref":"main","inputs":{"batch_type":"auto","lookback_hours":"28","dry_run":false}}`
+- ตัวกระตุ้นสำรอง: GitHub Actions `on: schedule` (`45 21 * * *` = **04:45 น. ICT**) ป้องกันข่าวหยุดอัปเดตกรณี PAT บน `cron-job.org` หมดอายุ (อาศัย `concurrency` และ URL pre-dedup กันข่าวซ้ำอัตโนมัติ)
 - **หมายเหตุสำหรับผู้รับช่วงต่อ:** หาก GitHub Fine-Grained PAT หมดอายุ ให้สร้าง PAT ใหม่ (สิทธิ์เฉพาะ repo นี้ + `Actions: Read and write`) แล้วนำไปอัปเดตใน Header ของ `cron-job.org`
 
 ### 4.3 การบำรุงรักษา Supabase (Run-Once SQL)

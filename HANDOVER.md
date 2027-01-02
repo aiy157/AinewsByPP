@@ -158,7 +158,7 @@
   - URL: `https://api.github.com/repos/aiy157/AinewsByPP/actions/workflows/daily_news_pipeline.yml/dispatches`
   - Headers: `Authorization: Bearer <GitHub Fine-Grained PAT (Actions: Read & Write)>`, `Accept: application/vnd.github+json`, `X-GitHub-Api-Version: 2022-11-28`, `User-Agent: cron-job-org`
   - Body: `{"ref":"main","inputs":{"batch_type":"auto","lookback_hours":"28","dry_run":false}}`
-  - *ข้อควรระวัง:* ตรวจวันหมดอายุของ Fine-Grained PAT ใน `cron-job.org` เพื่อป้องกัน Cron หยุดรันโดยไม่รู้ตัว
+  - *ข้อควรระวัง:* ตรวจวันหมดอายุของ Fine-Grained PAT ใน `cron-job.org` อยู่เสมอ (มี backup `on: schedule: '45 21 * * *'` = 04:45 น. ICT ใน `.github/workflows/daily_news_pipeline.yml` คอยกันหยุดรันกรณี PAT หมดอายุแล้ว)
 
 ### 7.2 คำสั่งตรวจสอบทุกครั้งก่อน Commit / Push
 ```bash

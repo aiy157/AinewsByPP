@@ -172,8 +172,8 @@ npm run preview     # Preview production build locally
 
 ## Deployment & Operations
 
-### Automated Daily Schedule (`cron-job.org` → GitHub Actions)
-Triggered **every day at 04:15 AM ICT** via [cron-job.org](https://cron-job.org) calling GitHub Actions `workflow_dispatch` REST API (`POST /repos/aiy157/AinewsByPP/actions/workflows/daily_news_pipeline.yml/dispatches`) — avoiding GitHub native `on: schedule` multi-hour queue delays.
+### Automated Daily Schedule (`cron-job.org` → GitHub Actions + Native Backup)
+Primary trigger runs **every day at 04:15 AM ICT** via [cron-job.org](https://cron-job.org) calling GitHub Actions `workflow_dispatch` REST API (`POST /repos/aiy157/AinewsByPP/actions/workflows/daily_news_pipeline.yml/dispatches`). A native GitHub Actions backup `on: schedule` (`45 21 * * *`, **04:45 AM ICT**) acts as a safety net in case the external cron PAT expires — `concurrency` + zero-cost URL pre-dedup prevent duplicate stories.
 
 Configure these **Repository Secrets** in `Settings → Secrets and variables → Actions`:
 - `ADAPTION_API_KEY` *(or `OPENAI_COMPAT_API_KEY` for `AI_PROVIDER=openai_compat`)*
