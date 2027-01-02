@@ -129,7 +129,7 @@ def extract_token_campaigns(
 
     params = {
         "model": config.stage2_model,
-        "max_tokens": 16384,
+        "max_tokens": 48000,
         "thinking": {"type": "disabled"},
         "system": [{"type": "text", "text": _CAMPAIGN_SYSTEM_PROMPT}],
         "messages": [
