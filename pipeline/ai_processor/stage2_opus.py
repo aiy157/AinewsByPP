@@ -330,13 +330,24 @@ def run_stage2_opus(
     }
     url_to_statuses: Dict[str, Set[str]] = {}
     url_to_clusters: Dict[str, List[Stage1ClusterItem]] = {}
+    url_to_stage1_image: Dict[Tuple[str, str], Tuple[str, Optional[str], bool]] = {}
     rumor_companion_articles: Dict[str, List[SourceUrlItem]] = {}
     for c in stage1_clusters:
+        has_official_src = any(s.is_official for s in c.source_urls)
         if c.image_url:
             valid_images_by_status[c.status][c.image_url] = c.image_credit
         for src in c.source_urls:
             url_to_statuses.setdefault(src.url, set()).add(c.status)
             url_to_clusters.setdefault(src.url, []).append(c)
+            if c.image_url:
+                key = (c.status, src.url)
+                existing_meta = url_to_stage1_image.get(key)
+                if existing_meta is None or (has_official_src and not existing_meta[2]):
+                    url_to_stage1_image[key] = (
+                        c.image_url,
+                        c.image_credit,
+                        has_official_src,
+                    )
         if c.status == "rumor" and len(c.source_urls) >= 2:
             ext_articles = [s for s in c.source_urls if not _is_community_thread_url(s.url)]
             if ext_articles:
@@ -423,7 +434,7 @@ def run_stage2_opus(
         else:
             clean_sources.sort(key=lambda s: not s.is_official)
 
-        # Status-isolated image URL + Stage-1 whitelisted credit
+        # Status-isolated image URL + Stage-1 whitelisted credit (with deterministic recovery)
         status_image_map = valid_images_by_status.get(item.status, {})
         safe_image_url = item.image_url if item.image_url in status_image_map else None
         safe_image_credit = (
@@ -431,6 +442,19 @@ def run_stage2_opus(
             if safe_image_url
             else None
         )
+        if safe_image_url is None:
+            s1_candidates = [
+                url_to_stage1_image[(item.status, src.url)]
+                for src in clean_sources
+                if (item.status, src.url) in url_to_stage1_image
+            ]
+            if s1_candidates:
+                s1_candidates.sort(key=lambda meta: not meta[2])
+                safe_image_url, safe_image_credit, _ = s1_candidates[0]
+                logger.info(
+                    "[Stage2-CodeGate] Recovered Stage 1 image_url for '%s'.",
+                    candidate_slug,
+                )
         enforced_category = None if item.status == "rumor" else item.category
 
         # Collect matching Stage 1 clusters for provenance-based hallucination checks

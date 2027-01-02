@@ -17,7 +17,7 @@ Daily Schedule (04:15 AM ICT via cron-job.org -> GitHub Actions workflow_dispatc
   │     └── 15 RSS Feeds: OpenAI, Anthropic, Google DeepMind/AI, Meta AI, xAI,
   │         DeepSeek, Hugging Face, ArXiv (cs.AI/cs.CL/cs.LG), TechCrunch, The Verge, Blognone
   │         + Auto-routes unconfirmed press "[ลือ]" / "[Rumor]" headlines to status='rumor'
-  │         + 3-Tier Zero-Cost Image Extraction (RSS media -> <head> og:image -> null)
+  │         + 4-Source Zero-Cost Image Extraction (RSS media -> partial-stream <head> og:image/JSON-LD + HN extra_source_urls -> ArXiv HTML Figure 1 -> null)
   │
   └── Pipe 2: Rumor Radar Community (Max 25 items, status='rumor', 28h lookback)
         └── Hacker News Official Algolia API + Lobste.rs AI Community
@@ -82,7 +82,7 @@ Ainews/
 │   │   ├── community_rumor_fetcher.py # Pipe 2: HN Algolia + Lobste.rs + companion external links
 │   │   ├── campaign_fetcher.py        # Free multi-source token reset & promo fetcher (rumor/recap reject, fuzzy dedup)
 │   │   ├── reddit_fetcher.py          # Optional official Reddit OAuth2 integration
-│   │   ├── image_extractor.py         # 3-Tier zero-cost external image extractor
+│   │   ├── image_extractor.py         # 4-Source zero-cost image extractor (RSS, partial-stream og/JSON-LD, HN external, ArXiv HTML figures)
 │   │   └── deduplicator.py            # Canonical URL dedup & strict verified/rumor stream isolation
 │   ├── ai_processor/
 │   │   ├── batch_client.py            # LLMRunner protocol, factory & Anthropic Message Batches + Option 3B Fallback
@@ -94,6 +94,7 @@ Ainews/
 │   └── db/
 │       ├── supabase_client.py         # 7d verified + 30d active rumor dedup context, idempotent upsert & audit log
 │       ├── backfill_rumor_sources.py  # Safe dry-run/apply HN Algolia article backfill & confirmed-rumor audit
+│       ├── backfill_images.py         # Safe dry-run/apply verified image backfill (og:image + ArXiv HTML figures)
 │       └── check_connection.py        # Quick Supabase & active AI provider connectivity diagnostic
 ├── frontend/                          # React + TypeScript + Vite + Tailwind CSS Dashboard
 │   ├── vercel.json                    # Vercel CSP & security headers

@@ -40,3 +40,17 @@ export function getSafeImageUrl(
     return null;
   }
 }
+
+/**
+ * Returns true when an external image URL points to an official ArXiv paper figure
+ * so cards and ReaderModal render it uncropped (`object-contain`) on a crisp white canvas.
+ */
+export function isPaperDiagramImageUrl(rawUrl: string | null | undefined): boolean {
+  if (!rawUrl || typeof rawUrl !== 'string') return false;
+  try {
+    const host = new URL(rawUrl.trim()).hostname.toLowerCase().replace(/^www\./, '');
+    return host === 'arxiv.org' || host.endsWith('.arxiv.org');
+  } catch {
+    return false;
+  }
+}

@@ -468,6 +468,12 @@ assert.ok(assayerTerms.includes('perplexity'));
 assert.ok(assayerTerms.includes('throughput'));
 assert.ok(assayerTerms.includes('non-inferiority'));
 
+// 10d. Image loading polish & ArXiv paper diagram rendering invariants
+const urlSafetySrc = readSrc('lib/urlSafety.ts');
+assert.ok(urlSafetySrc.includes('isPaperDiagramImageUrl'), 'urlSafety must export isPaperDiagramImageUrl');
+assert.ok(cardSrc.includes('imageLoaded') && cardSrc.includes('object-contain'), 'NewsCard must render skeleton fade-in and object-contain for ArXiv diagrams');
+assert.ok(modalSrc.includes('imageLoaded') && modalSrc.includes('object-contain'), 'ReaderModal must render skeleton fade-in and object-contain for ArXiv diagrams');
+
 const typesSrc = readSrc('types/news.ts');
 const supabaseSrc = readSrc('lib/supabase.ts');
 const campaignsViewSrc = readSrc('components/CampaignsView.tsx');

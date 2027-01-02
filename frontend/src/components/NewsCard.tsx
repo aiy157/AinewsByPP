@@ -12,7 +12,7 @@ import {
   VERIFIED_CATEGORIES,
   VerifiedCategory,
 } from '../types/news';
-import { getSafeImageUrl } from '../lib/urlSafety';
+import { getSafeImageUrl, isPaperDiagramImageUrl } from '../lib/urlSafety';
 import {
   buildArticleHref,
   formatSourceSummary,
@@ -85,13 +85,16 @@ export const NewsCard: React.FC<NewsCardProps> = ({
   fontScale,
 }) => {
   const [imageFailed, setImageFailed] = useState(false);
+  const [imageLoaded, setImageLoaded] = useState(false);
 
   useEffect(() => {
     setImageFailed(false);
+    setImageLoaded(false);
   }, [item.id, item.image_url]);
 
   const isRumor = item.status === 'rumor';
   const safeImageUrl = getSafeImageUrl(item.image_url, true);
+  const isDiagramImage = isPaperDiagramImageUrl(safeImageUrl);
   const hasVisibleImage = Boolean(safeImageUrl && !imageFailed);
   const articleHref = buildArticleHref(item.cluster_slug);
 
@@ -331,7 +334,17 @@ export const NewsCard: React.FC<NewsCardProps> = ({
           {/* Real Editorial Source Visual (16:9, eager + high priority above the fold) */}
           {hasVisibleImage && (
             <figure className="md:col-span-5 space-y-1.5">
-              <div className="aspect-[16/9] w-full rounded-md overflow-hidden border border-rule bg-subtle">
+              <div
+                className={`relative aspect-[16/9] w-full rounded-md overflow-hidden border border-rule ${
+                  isDiagramImage ? 'bg-white p-1.5' : 'bg-subtle'
+                }`}
+              >
+                {!imageLoaded && (
+                  <div
+                    aria-hidden="true"
+                    className="absolute inset-0 bg-subtle animate-pulse"
+                  />
+                )}
                 <img
                   src={safeImageUrl!}
                   alt={item.title_th}
@@ -346,9 +359,13 @@ export const NewsCard: React.FC<NewsCardProps> = ({
                       e.currentTarget.naturalHeight < 40
                     ) {
                       setImageFailed(true);
+                      return;
                     }
+                    setImageLoaded(true);
                   }}
-                  className="w-full h-full object-cover transition-transform duration-300 group-hover:scale-[1.02]"
+                  className={`w-full h-full transition-[transform,opacity] duration-300 group-hover:scale-[1.02] ${
+                    isDiagramImage ? 'object-contain' : 'object-cover'
+                  } ${imageLoaded ? 'opacity-100' : 'opacity-0'}`}
                 />
               </div>
               {item.image_credit && (
@@ -377,14 +394,36 @@ export const NewsCard: React.FC<NewsCardProps> = ({
       <div>
         {/* Optional Top 16:9 Image Strip */}
         {hasVisibleImage && (
-          <div className="aspect-[16/9] w-full overflow-hidden border-b border-rule/80 bg-subtle">
+          <div
+            className={`relative aspect-[16/9] w-full overflow-hidden border-b border-rule/80 ${
+              isDiagramImage ? 'bg-white p-1.5' : 'bg-subtle'
+            }`}
+          >
+            {!imageLoaded && (
+              <div
+                aria-hidden="true"
+                className="absolute inset-0 bg-subtle animate-pulse"
+              />
+            )}
             <img
               src={safeImageUrl!}
               alt={item.title_th}
               loading="lazy"
               referrerPolicy="no-referrer"
               onError={() => setImageFailed(true)}
-              className="w-full h-full object-cover transition-transform duration-300 group-hover:scale-[1.02]"
+              onLoad={(e) => {
+                if (
+                  e.currentTarget.naturalWidth < 40 ||
+                  e.currentTarget.naturalHeight < 40
+                ) {
+                  setImageFailed(true);
+                  return;
+                }
+                setImageLoaded(true);
+              }}
+              className={`w-full h-full transition-[transform,opacity] duration-300 group-hover:scale-[1.02] ${
+                isDiagramImage ? 'object-contain' : 'object-cover'
+              } ${imageLoaded ? 'opacity-100' : 'opacity-0'}`}
             />
           </div>
         )}

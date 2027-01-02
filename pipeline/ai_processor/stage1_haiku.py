@@ -179,13 +179,26 @@ def run_stage1_haiku(
         expected_status, chunk_items = chunk_meta_map[chunk_id]
         allowed_chunk_urls: Set[str] = set()
         item_companions_by_url: Dict[str, List[SourceUrlItem]] = {}
+        url_to_image_meta: Dict[str, Tuple[str, Optional[str], bool]] = {}
         for it in chunk_items:
             allowed_chunk_urls.add(it.url)
+            if it.image_url:
+                url_to_image_meta[it.url] = (
+                    it.image_url,
+                    it.image_credit or it.source_name,
+                    bool(it.is_official_source),
+                )
             extras = getattr(it, "extra_source_urls", None) or []
             if extras:
                 item_companions_by_url[it.url] = list(extras)
                 for extra in extras:
                     allowed_chunk_urls.add(extra.url)
+                    if it.image_url and extra.url not in url_to_image_meta:
+                        url_to_image_meta[extra.url] = (
+                            it.image_url,
+                            it.image_credit or it.source_name,
+                            bool(it.is_official_source),
+                        )
         allowed_chunk_images: Set[str] = {it.image_url for it in chunk_items if it.image_url}
 
         try:
@@ -243,6 +256,22 @@ def run_stage1_haiku(
                     continue
 
                 clean_sources.sort(key=lambda s: not s.is_official)
+
+                # Deterministic image recovery: if LLM omitted or slightly mutated image_url,
+                # recover the verified scraped image from matching source URLs (official first).
+                if safe_image_url is None:
+                    candidates = [
+                        url_to_image_meta[s.url]
+                        for s in clean_sources
+                        if s.url in url_to_image_meta
+                    ]
+                    if candidates:
+                        candidates.sort(key=lambda meta: not meta[2])
+                        safe_image_url, safe_image_credit, _ = candidates[0]
+                        logger.info(
+                            "[Stage1-CodeGate] Recovered scraped image_url for '%s'.",
+                            cluster.cluster_slug,
+                        )
 
                 validated_clusters.append(
                     cluster.model_copy(

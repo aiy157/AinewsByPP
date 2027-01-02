@@ -21,7 +21,7 @@ import {
   VERIFIED_CATEGORIES,
   VerifiedCategory,
 } from '../types/news';
-import { getSafeExternalUrl, getSafeImageUrl } from '../lib/urlSafety';
+import { getSafeExternalUrl, getSafeImageUrl, isPaperDiagramImageUrl } from '../lib/urlSafety';
 import {
   buildShareableArticleUrl,
   cleanLegacySectionBody,
@@ -168,6 +168,7 @@ export const ReaderModal: React.FC<ReaderModalProps> = ({
     'none'
   );
   const [imageFailed, setImageFailed] = useState(false);
+  const [imageLoaded, setImageLoaded] = useState(false);
   const [glossaryExpanded, setGlossaryExpanded] = useState(false);
   const copyTimerRef = React.useRef<number | null>(null);
   const dialogRef = React.useRef<HTMLDivElement>(null);
@@ -177,6 +178,7 @@ export const ReaderModal: React.FC<ReaderModalProps> = ({
   // Reset image error, copy state, glossary toggle & scroll position whenever switching stories
   useEffect(() => {
     setImageFailed(false);
+    setImageLoaded(false);
     setCopiedMode('none');
     setGlossaryExpanded(false);
     if (copyTimerRef.current !== null) {
@@ -269,6 +271,7 @@ export const ReaderModal: React.FC<ReaderModalProps> = ({
   const isRumor = item.status === 'rumor';
   const trustInfo = getNewsTrustInfo(item);
   const safeImageUrl = getSafeImageUrl(item.image_url, true);
+  const isDiagramImage = isPaperDiagramImageUrl(safeImageUrl);
   const hasVisibleImage = Boolean(safeImageUrl && !imageFailed);
   const safeSourceLinks = item.source_urls
     .map((s) => ({ ...s, safeUrl: getSafeExternalUrl(s.url) }))
@@ -662,7 +665,17 @@ export const ReaderModal: React.FC<ReaderModalProps> = ({
           {/* Layer 1C: Optional Real Source Image (16:9 Full Width with Credit Caption) */}
           {hasVisibleImage && (
             <figure className="mb-7 space-y-2">
-              <div className="aspect-[16/9] w-full rounded-lg overflow-hidden border border-rule bg-subtle">
+              <div
+                className={`relative aspect-[16/9] w-full rounded-lg overflow-hidden border border-rule ${
+                  isDiagramImage ? 'bg-white p-2' : 'bg-subtle'
+                }`}
+              >
+                {!imageLoaded && (
+                  <div
+                    aria-hidden="true"
+                    className="absolute inset-0 bg-subtle animate-pulse"
+                  />
+                )}
                 <img
                   src={safeImageUrl!}
                   alt={item.title_th}
@@ -674,9 +687,13 @@ export const ReaderModal: React.FC<ReaderModalProps> = ({
                       e.currentTarget.naturalHeight < 40
                     ) {
                       setImageFailed(true);
+                      return;
                     }
+                    setImageLoaded(true);
                   }}
-                  className="w-full h-full object-cover"
+                  className={`w-full h-full transition-opacity duration-300 ${
+                    isDiagramImage ? 'object-contain' : 'object-cover'
+                  } ${imageLoaded ? 'opacity-100' : 'opacity-0'}`}
                 />
               </div>
               {item.image_credit && (

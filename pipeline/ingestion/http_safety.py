@@ -158,14 +158,21 @@ def safe_stream_get(
     stop_marker: Optional[bytes] = None,
     allowed_content_types: Optional[Tuple[str, ...]] = None,
     params: Optional[Dict[str, object]] = None,
+    allow_partial_stream: bool = False,
+    max_header_bytes: int = 25_000_000,
 ) -> Optional[Tuple[str, bytes]]:
     """
     Performs an SSRF-hardened, byte-capped HTTP GET with manual redirect validation.
     Every initial URL and every 30x Location redirect is re-validated against public IPs.
+    When `allow_partial_stream=True` or `stop_marker` is set, responses whose
+    `Content-Length` exceeds `max_bytes` (up to `max_header_bytes`) are still streamed
+    up to `max_bytes` instead of being rejected before reading `<head>`.
     Returns (final_url, content_bytes) or None if rejected/non-2xx/disallowed content type.
     """
     current_url = url.strip()
     current_params = params
+    partial_allowed = allow_partial_stream or (stop_marker is not None)
+    marker_lower = stop_marker.lower() if stop_marker else None
 
     with httpx.Client(follow_redirects=False, timeout=timeout_seconds, headers=headers) as client:
         for _ in range(max_redirects + 1):
@@ -193,23 +200,33 @@ def safe_stream_get(
                         return None
 
                 content_length = resp.headers.get("content-length")
-                if content_length and content_length.isdigit() and int(content_length) > max_bytes:
-                    logger.warning(
-                        "Response Content-Length (%s bytes) exceeds cap (%d) for %s",
-                        content_length,
-                        max_bytes,
-                        current_url,
-                    )
-                    return None
+                if content_length and content_length.isdigit():
+                    cl_val = int(content_length)
+                    header_cap = max(max_bytes, max_header_bytes) if partial_allowed else max_bytes
+                    if cl_val > header_cap:
+                        logger.warning(
+                            "Response Content-Length (%s bytes) exceeds cap (%d) for %s",
+                            content_length,
+                            header_cap,
+                            current_url,
+                        )
+                        return None
 
                 chunks = []
                 total_read = 0
+                prev_tail = b""
                 for chunk in resp.iter_bytes(chunk_size=8192):
+                    if marker_lower:
+                        window = (prev_tail + chunk).lower()
+                        marker_pos = window.find(marker_lower)
+                        if marker_pos != -1:
+                            keep_in_chunk = max(0, marker_pos + len(marker_lower) - len(prev_tail))
+                            chunks.append(chunk[:keep_in_chunk])
+                            break
+                        prev_tail = chunk[-len(marker_lower):]
                     chunks.append(chunk)
                     total_read += len(chunk)
                     if total_read >= max_bytes:
-                        break
-                    if stop_marker and stop_marker in chunk.lower():
                         break
 
                 return current_url, b"".join(chunks)[:max_bytes]

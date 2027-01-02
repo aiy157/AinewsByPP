@@ -1,21 +1,24 @@
 """
-3-Tier Zero-Cost Image Extraction Utility:
+4-Source Zero-Cost Image Extraction Utility:
   - Tier 1: Direct extraction from RSS XML (media:content, media:thumbnail, enclosures, <img>)
             or Reddit Public JSON (preview.images, direct image link).
-  - Tier 2: Lightweight <head> HTTP fetch for <meta property="og:image"> / twitter:image.
+  - Tier 2A: Partial-stream <head> fetch (up to 256 KB, `allow_partial_stream=True`)
+             for og:image, twitter:image, link[rel=image_src], and JSON-LD `image`.
+             Automatically follows `extra_source_urls` for HN / Lobste.rs threads.
+  - Tier 2B: Official ArXiv HTML Figure 1 extractor (`https://arxiv.org/html/<id>`).
   - Tier 3: Returns None (Frontend gracefully renders a clean text-only editorial card).
 """
 
 from __future__ import annotations
 
 import html
+import json
 import logging
 import re
 from concurrent.futures import ThreadPoolExecutor, as_completed
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Tuple
 from urllib.parse import urljoin, urlparse
 
-import httpx
 from bs4 import BeautifulSoup
 
 from pipeline.ingestion.http_safety import (
@@ -40,17 +43,41 @@ BLOCKED_IMAGE_SUBSTRINGS = (
     "badge",
     "logo-small",
     "feedburner",
+    "sprite",
+    "blank.gif",
+    "placeholder",
 )
 
-# Domains known to lack meaningful article hero images (skip Tier-2 og:image fetch to save time)
-SKIP_OG_DOMAINS = (
-    "arxiv.org",
+# Discussion-only community hosts that lack meaningful article hero images
+_DISCUSSION_ONLY_HOSTS = (
     "reddit.com",
     "www.reddit.com",
     "old.reddit.com",
     "news.ycombinator.com",
     "lobste.rs",
 )
+
+# Exported for backward compatibility
+SKIP_OG_DOMAINS = _DISCUSSION_ONLY_HOSTS
+
+_ARXIV_ID_RE = re.compile(
+    r"arxiv\.org/(?:abs|html|pdf)/([0-9]{4}\.[0-9]{4,5}(?:v\d+)?)",
+    re.IGNORECASE,
+)
+
+
+def _is_host_in(url: str, hosts: Tuple[str, ...]) -> bool:
+    try:
+        host = (urlparse(url).hostname or "").lower()
+    except ValueError:
+        return True
+    if not host:
+        return True
+    return any(host == d or host.endswith("." + d) for d in hosts)
+
+
+def _is_arxiv_url(url: str) -> bool:
+    return bool(_ARXIV_ID_RE.search(url or ""))
 
 
 def is_valid_image_url(url: Optional[str]) -> bool:
@@ -63,7 +90,7 @@ def is_valid_image_url(url: Optional[str]) -> bool:
     lower = cleaned.lower()
     if any(bad in lower for bad in BLOCKED_IMAGE_SUBSTRINGS):
         return False
-    if lower.endswith(".svg") and "github" in lower:
+    if lower.endswith(".svg") and ("github" in lower or "arxiv" in lower):
         return False
     return True
 
@@ -114,7 +141,6 @@ def extract_image_from_rss_entry(entry: Dict[str, Any], base_url: str = "") -> O
         html_blobs.append(str(entry["summary"]))
 
     for blob in html_blobs:
-        # Use BeautifulSoup on bounded HTML slice instead of polynomial <img> regex (anti-ReDoS)
         soup = BeautifulSoup(blob[:100_000], "html.parser")
         img_tag = soup.find("img", src=True)
         if img_tag and img_tag.get("src"):
@@ -127,13 +153,11 @@ def extract_image_from_rss_entry(entry: Dict[str, Any], base_url: str = "") -> O
 
 def extract_image_from_reddit_post(post_data: Dict[str, Any]) -> Optional[str]:
     """Tier 1 (Reddit JSON): Extract preview image or direct linked image from post metadata."""
-    # 1. Direct linked image (e.g. i.redd.it / imgur)
     dest_url = post_data.get("url_overridden_by_dest") or post_data.get("url") or ""
     if re.search(r"\.(?:png|jpe?g|webp)(?:\?.*)?$", dest_url, re.IGNORECASE):
         if is_valid_image_url(dest_url):
             return html.unescape(dest_url)
 
-    # 2. High-res Reddit preview source
     preview = post_data.get("preview")
     if isinstance(preview, dict):
         images = preview.get("images") or []
@@ -145,7 +169,6 @@ def extract_image_from_reddit_post(post_data: Dict[str, Any]) -> Optional[str]:
                 if is_valid_image_url(unescaped):
                     return unescaped
 
-    # 3. Reddit gallery first image
     media_meta = post_data.get("media_metadata")
     if isinstance(media_meta, dict):
         for media_obj in media_meta.values():
@@ -160,18 +183,59 @@ def extract_image_from_reddit_post(post_data: Dict[str, Any]) -> Optional[str]:
     return None
 
 
+def _extract_jsonld_image(soup: BeautifulSoup, final_url: str) -> Optional[str]:
+    for script in soup.find_all("script", attrs={"type": "application/ld+json"}):
+        raw_json = (script.string or script.get_text() or "").strip()
+        if not raw_json:
+            continue
+        try:
+            payload = json.loads(raw_json[:200_000])
+        except Exception:
+            continue
+
+        nodes = payload if isinstance(payload, list) else [payload]
+        expanded: List[Any] = []
+        for node in nodes:
+            if isinstance(node, dict):
+                expanded.append(node)
+                graph = node.get("@graph")
+                if isinstance(graph, list):
+                    expanded.extend(g for g in graph if isinstance(g, dict))
+
+        for node in expanded:
+            if not isinstance(node, dict):
+                continue
+            img_field = node.get("image")
+            candidates: List[str] = []
+            if isinstance(img_field, str):
+                candidates.append(img_field)
+            elif isinstance(img_field, dict):
+                if isinstance(img_field.get("url"), str):
+                    candidates.append(img_field["url"])
+            elif isinstance(img_field, list):
+                for entry in img_field:
+                    if isinstance(entry, str):
+                        candidates.append(entry)
+                    elif isinstance(entry, dict) and isinstance(entry.get("url"), str):
+                        candidates.append(entry["url"])
+            for cand in candidates:
+                resolved = urljoin(final_url, html.unescape(cand.strip()))
+                if is_valid_image_url(resolved):
+                    return resolved
+    return None
+
+
 def fetch_og_image_url(
     article_url: str,
     user_agent: str,
-    timeout_seconds: float = 5.0,
+    timeout_seconds: float = 6.0,
 ) -> Optional[str]:
     """
-    Tier 2 Fallback: Stream only the first ~64 KB of the target HTML page
-    to extract <meta property="og:image"> or <meta name="twitter:image">.
+    Tier 2A Fallback: Stream up to 256 KB of the target HTML page (stopping at </head>
+    without rejecting pages whose Content-Length exceeds 256 KB) to extract
+    og:image, twitter:image, link[rel=image_src], or JSON-LD image.
     """
-    parsed = urlparse(article_url)
-    host = (parsed.hostname or "").lower()
-    if not host or any(host == d or host.endswith("." + d) for d in SKIP_OG_DOMAINS):
+    if _is_host_in(article_url, _DISCUSSION_ONLY_HOSTS) or _is_arxiv_url(article_url):
         return None
 
     try:
@@ -183,10 +247,11 @@ def fetch_og_image_url(
             article_url,
             headers=headers,
             timeout_seconds=timeout_seconds,
-            max_bytes=65_536,  # Only need HTML <head>
+            max_bytes=262_144,
             max_redirects=3,
             stop_marker=b"</head>",
             allowed_content_types=("text/html", "application/xhtml"),
+            allow_partial_stream=True,
         )
         if not result:
             return None
@@ -198,75 +263,217 @@ def fetch_og_image_url(
         meta_selectors = [
             ("meta", {"property": "og:image:secure_url"}),
             ("meta", {"property": "og:image"}),
+            ("meta", {"property": "og:image:url"}),
             ("meta", {"name": "twitter:image"}),
             ("meta", {"name": "twitter:image:src"}),
+            ("link", {"rel": "image_src"}),
         ]
         for tag, attrs in meta_selectors:
             found = soup.find(tag, attrs=attrs)
-            if found and found.get("content"):
-                candidate = urljoin(final_url, str(found["content"]).strip())
+            if not found:
+                continue
+            raw_val = found.get("href") if tag == "link" else found.get("content")
+            if raw_val:
+                candidate = urljoin(final_url, html.unescape(str(raw_val).strip()))
                 if is_valid_image_url(candidate):
                     return candidate
 
-    except Exception as exc:
-        logger.debug("Tier-2 og:image fetch skipped for %s: %s", article_url, exc)
+        jsonld_img = _extract_jsonld_image(soup, final_url)
+        if jsonld_img:
+            return jsonld_img
 
+    except Exception as exc:
+        logger.debug("Tier-2A og:image fetch skipped for %s: %s", article_url, exc)
+
+    return None
+
+
+def fetch_arxiv_figure_image_url(
+    arxiv_url: str,
+    user_agent: str,
+    timeout_seconds: float = 8.0,
+) -> Optional[str]:
+    """
+    Tier 2B Fallback for ArXiv papers: fetches the first meaningful raster <figure> <img>
+    from official `https://arxiv.org/html/<paper_id>` (skipping inline math/SVG icons).
+    """
+    match = _ARXIV_ID_RE.search(arxiv_url or "")
+    if not match:
+        return None
+    paper_id = match.group(1)
+    html_url = f"https://arxiv.org/html/{paper_id}"
+
+    try:
+        headers = {
+            "User-Agent": user_agent,
+            "Accept": "text/html,application/xhtml+xml;q=0.9,*/*;q=0.8",
+        }
+        result = safe_stream_get(
+            html_url,
+            headers=headers,
+            timeout_seconds=timeout_seconds,
+            max_bytes=350_000,
+            max_redirects=3,
+            allowed_content_types=("text/html", "application/xhtml"),
+            allow_partial_stream=True,
+        )
+        if not result:
+            return None
+
+        final_url, raw_bytes = result
+        base_url = final_url if final_url.endswith("/") else f"{final_url}/"
+        raw_html = raw_bytes.decode("utf-8", errors="ignore")
+        soup = BeautifulSoup(raw_html, "html.parser")
+
+        for img in soup.select("figure img[src]"):
+            src = html.unescape(str(img.get("src") or "").strip())
+            if not src or src.lower().startswith("data:"):
+                continue
+            classes = " ".join(img.get("class") or []).lower()
+            if "ltx_math" in classes or "icon" in classes:
+                continue
+
+            # Skip explicitly tiny inline equation/icon images
+            for dim_attr in ("width", "height"):
+                raw_dim = str(img.get(dim_attr) or "").strip()
+                if raw_dim.isdigit() and int(raw_dim) < 120:
+                    src = ""
+                    break
+            if not src:
+                continue
+
+            resolved = urljoin(base_url, src)
+            path_lower = (urlparse(resolved).path or "").lower()
+            if not path_lower.endswith((".png", ".jpg", ".jpeg", ".webp")):
+                continue
+            if is_valid_image_url(resolved):
+                return resolved
+
+    except Exception as exc:
+        logger.debug("Tier-2B ArXiv figure fetch skipped for %s: %s", html_url, exc)
+
+    return None
+
+
+def extract_best_image_for_url(
+    url: str,
+    user_agent: str,
+    timeout_seconds: float = 6.0,
+) -> Optional[Tuple[str, str]]:
+    """
+    Extracts the best verified external HTTPS image for a single URL:
+      - `arxiv.org` -> official HTML paper figure (`ArXiv Paper Figure`)
+      - other public non-discussion pages -> `<head>` og:image / twitter:image / JSON-LD
+    Returns `(image_url, image_credit)` or `None`.
+    """
+    if not url:
+        return None
+    if _is_arxiv_url(url):
+        fig_url = fetch_arxiv_figure_image_url(
+            url, user_agent=user_agent, timeout_seconds=max(timeout_seconds, 8.0)
+        )
+        return (fig_url, "ArXiv Paper Figure") if fig_url else None
+
+    if _is_host_in(url, _DISCUSSION_ONLY_HOSTS):
+        return None
+
+    og_url = fetch_og_image_url(url, user_agent=user_agent, timeout_seconds=timeout_seconds)
+    if og_url:
+        host = (urlparse(url).hostname or "").replace("www.", "")
+        return (og_url, host or "Source Image")
+    return None
+
+
+def _pick_target_url_for_image(item: RawScrapedItem) -> Optional[str]:
+    """
+    Chooses the best URL to inspect for Tier-2 image extraction.
+    For community discussion threads (HN / Lobste.rs), falls back to the first
+    external original article in `extra_source_urls`.
+    """
+    if not _is_host_in(item.url, _DISCUSSION_ONLY_HOSTS):
+        return item.url
+    for extra in getattr(item, "extra_source_urls", None) or []:
+        if extra.url and not _is_host_in(extra.url, _DISCUSSION_ONLY_HOSTS):
+            return extra.url
     return None
 
 
 def enrich_missing_images_with_og(
     items: List[RawScrapedItem],
     user_agent: str,
-    timeout_seconds: float = 5.0,
+    timeout_seconds: float = 6.0,
     max_fetches: int = 45,
 ) -> List[RawScrapedItem]:
     """
-    Runs Tier-2 og:image extraction in parallel for items that lacked a Tier-1 RSS image
-    (prioritizing official AI lab blogs and major media over ArXiv).
+    Runs Tier-2A (`og:image` / `twitter:image` / JSON-LD, including HN `extra_source_urls`)
+    and Tier-2B (ArXiv official HTML Figure 1) extraction in parallel for items lacking
+    a Tier-1 RSS image. Non-ArXiv official/press/external articles are prioritized first.
     """
-    targets = [
-        item
-        for item in items
-        if item.image_url is None
-        and not any(
-            (urlparse(item.url).hostname or "").lower().endswith(skip)
-            for skip in SKIP_OG_DOMAINS
-        )
-    ]
+    target_pairs: List[Tuple[RawScrapedItem, str, bool]] = []
+    for item in items:
+        if item.image_url is not None:
+            continue
+        target_url = _pick_target_url_for_image(item)
+        if not target_url:
+            continue
+        target_pairs.append((item, target_url, _is_arxiv_url(target_url)))
 
-    # Prioritize official sources first when capping parallel og:image requests
-    targets.sort(key=lambda x: (not x.is_official_source, x.published_at_utc), reverse=False)
-    targets = targets[:max_fetches]
+    # Prioritize: (1) non-ArXiv official, (2) non-ArXiv press/external, (3) ArXiv figures
+    target_pairs.sort(
+        key=lambda pair: (pair[2], not pair[0].is_official_source, pair[0].published_at_utc)
+    )
+    target_pairs = target_pairs[:max_fetches]
 
-    if not targets:
+    if not target_pairs:
         return items
 
-    logger.info("Running Tier-2 og:image extraction for %d items without RSS images...", len(targets))
-    url_to_image: Dict[str, str] = {}
+    logger.info(
+        "Running Tier-2 image extraction for %d items (non_arxiv=%d, arxiv=%d)...",
+        len(target_pairs),
+        sum(1 for _, _, is_ax in target_pairs if not is_ax),
+        sum(1 for _, _, is_ax in target_pairs if is_ax),
+    )
+    id_to_image: Dict[str, Tuple[str, str]] = {}
+
+    def _fetch_one(item: RawScrapedItem, target_url: str, is_ax: bool) -> Optional[Tuple[str, str]]:
+        if is_ax:
+            fig = fetch_arxiv_figure_image_url(
+                target_url, user_agent=user_agent, timeout_seconds=max(timeout_seconds, 8.0)
+            )
+            return (fig, "ArXiv Paper Figure") if fig else None
+        og = fetch_og_image_url(target_url, user_agent=user_agent, timeout_seconds=timeout_seconds)
+        if og:
+            credit = item.source_name
+            if _is_host_in(item.url, _DISCUSSION_ONLY_HOSTS):
+                ext_host = (urlparse(target_url).hostname or "").replace("www.", "")
+                credit = ext_host or item.source_name
+            return (og, credit)
+        return None
 
     with ThreadPoolExecutor(max_workers=8) as pool:
         future_map = {
-            pool.submit(fetch_og_image_url, item.url, user_agent, timeout_seconds): item
-            for item in targets
+            pool.submit(_fetch_one, item, target_url, is_ax): item
+            for item, target_url, is_ax in target_pairs
         }
         for future in as_completed(future_map):
             item = future_map[future]
             try:
-                img = future.result()
-                if img:
-                    url_to_image[item.raw_id] = img
+                res = future.result()
+                if res:
+                    id_to_image[item.raw_id] = res
             except Exception:
                 continue
 
     enriched_count = 0
     updated_items: List[RawScrapedItem] = []
     for item in items:
-        if item.raw_id in url_to_image:
+        if item.raw_id in id_to_image:
+            img_url, img_credit = id_to_image[item.raw_id]
             updated_items.append(
                 item.model_copy(
                     update={
-                        "image_url": url_to_image[item.raw_id],
-                        "image_credit": item.source_name,
+                        "image_url": img_url,
+                        "image_credit": img_credit,
                     }
                 )
             )
@@ -274,5 +481,9 @@ def enrich_missing_images_with_og(
         else:
             updated_items.append(item)
 
-    logger.info("Tier-2 og:image extraction enriched %d / %d targeted items.", enriched_count, len(targets))
+    logger.info(
+        "Tier-2 image extraction enriched %d / %d targeted items.",
+        enriched_count,
+        len(target_pairs),
+    )
     return updated_items
